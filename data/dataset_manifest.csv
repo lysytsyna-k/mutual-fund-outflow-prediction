@@ -1,0 +1,5 @@
+source,name,description,frequency,access_note
+SEC Form N-PORT,sec_nport,Quarterly mutual fund holdings and asset exposures,Quarterly,"Public SEC filing; may require batch downloading and parsing"
+CRSP,crsp_fund_data,Mutual fund returns, flows, and market linkage data,Daily/Monthly,"Institutional data source; check licensing"
+Morningstar,morningstar_fund_characteristics,Fund category, expense ratio, and product metadata,Monthly,"Public summary data; access depends on source"
+Macro controls,macro_market_variables,Interest rates, volatility, and equity market context,Monthly,"Publicly available macro and market series"
