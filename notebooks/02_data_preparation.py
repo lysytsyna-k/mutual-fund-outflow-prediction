@@ -1,7 +1,9 @@
 """
-Joins the local fund and submission filings, then examines how repeated 
+1. Joins the local fund and submission filings, then examines how repeated 
 filings change when grouped by calendar quarter or exact report date.
-Every joined filing remains available for review.
+
+2. Compares net assets and all nine monthly flow fields for filings with the
+same series ID and exact report date.
 """
 
 import marimo
@@ -139,7 +141,13 @@ def _(mo, quarter_connection):
         FROM repeated_dates
     """).df()
 
-    mo.vstack([mo.md("""## Repeated exact report dates"""),mo.ui.table(exact_summary, selection=None),])
+    mo.vstack([mo.md("""
+        ## Repeated exact report dates
+
+        **Amended only** means every filing in the group is an amendment within
+        our downloaded 2023-2025 selection. An original filing could exist outside
+        this selection.
+        """),mo.ui.table(exact_summary, selection=None),])
     return date_connection, exact_summary
 
 
@@ -236,6 +244,112 @@ def _(exact_summary, mo, quarter_summary, unamended_summary):
     Among repeated quarters without amendments,
     {unamended_summary.at[0, "Same report date, one filing date"]:,} have a single
     report date and filing date.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""## Financial differences between repeated filings""")
+    return
+
+
+@app.cell
+def _(date_connection, mo):
+    date_connection.execute("""
+        CREATE OR REPLACE TEMP VIEW repeated_financial_values AS
+        SELECT *
+        FROM (
+            SELECT f.SERIES_ID, f.exact_date, f.ACCESSION_NUMBER, f.FILING_DATE,
+                f.SUB_TYPE, f.NET_ASSETS,
+                f.SALES_FLOW_MON1, f.SALES_FLOW_MON2, f.SALES_FLOW_MON3,
+                f.REDEMPTION_FLOW_MON1, f.REDEMPTION_FLOW_MON2, f.REDEMPTION_FLOW_MON3,
+                f.REINVESTMENT_FLOW_MON1, f.REINVESTMENT_FLOW_MON2, f.REINVESTMENT_FLOW_MON3
+            FROM filing_keys AS f
+            JOIN repeated_dates USING (SERIES_ID, exact_date)
+        )
+        UNPIVOT INCLUDE NULLS (
+            amount FOR financial_field IN (
+                NET_ASSETS,
+                SALES_FLOW_MON1, SALES_FLOW_MON2, SALES_FLOW_MON3,
+                REDEMPTION_FLOW_MON1, REDEMPTION_FLOW_MON2, REDEMPTION_FLOW_MON3,
+                REINVESTMENT_FLOW_MON1, REINVESTMENT_FLOW_MON2, REINVESTMENT_FLOW_MON3
+            )
+        );
+
+        CREATE OR REPLACE TEMP VIEW differing_financial_fields AS
+        SELECT SERIES_ID, exact_date, financial_field,
+            count(amount) BETWEEN 1 AND count(*) - 1 AS mixed_missing,
+            count(DISTINCT amount) > 1 AS different_reported_amounts
+        FROM repeated_financial_values
+        GROUP BY SERIES_ID, exact_date, financial_field
+        HAVING mixed_missing OR different_reported_amounts;
+    """)
+
+    financial_summary = date_connection.sql("""
+        WITH differences AS (
+            SELECT SERIES_ID, exact_date, bool_or(mixed_missing) AS mixed_missing,
+                bool_or(different_reported_amounts) AS different_reported_amounts
+            FROM differing_financial_fields
+            GROUP BY SERIES_ID, exact_date
+        )
+        SELECT
+            CASE WHEN grouping(amendments > 0) = 1 THEN 'All groups'
+                WHEN amendments > 0 THEN 'With amendments'
+                ELSE 'Original-type only' END AS "Filing group",
+            count(*) AS "Groups",
+            count(*) FILTER (WHERE differences.exact_date IS NULL) AS "Financially identical",
+            count(*) FILTER (WHERE differences.exact_date IS NOT NULL) AS "Different",
+            count(*) FILTER (WHERE mixed_missing) AS "Missing vs. reported",
+            count(*) FILTER (WHERE different_reported_amounts) AS "Different reported amounts"
+        FROM repeated_dates
+        LEFT JOIN differences USING (SERIES_ID, exact_date)
+        GROUP BY GROUPING SETS ((amendments > 0), ())
+        ORDER BY grouping(amendments > 0) DESC, (amendments > 0) DESC
+    """).df()
+
+    financial_examples = date_connection.sql("""
+        WITH example_groups AS (
+            SELECT r.SERIES_ID, r.exact_date, r.amendments > 0 AS has_amendment
+            FROM repeated_dates AS r
+            JOIN differing_financial_fields USING (SERIES_ID, exact_date)
+            GROUP BY r.SERIES_ID, r.exact_date, r.amendments, r.filing_rows
+            QUALIFY row_number() OVER (
+                PARTITION BY r.amendments > 0
+                ORDER BY r.filing_rows, count(*), r.SERIES_ID, r.exact_date
+            ) <= 2
+        )
+        SELECT
+            CASE WHEN g.has_amendment THEN 'With amendments'
+                ELSE 'Original-type only' END AS "Filing group",
+            f.SERIES_ID,
+            f.exact_date AS REPORT_DATE,
+            f.financial_field AS "Differing field",
+            f.ACCESSION_NUMBER,
+            f.FILING_DATE,
+            f.SUB_TYPE,
+            coalesce(cast(f.amount AS VARCHAR), 'Missing') AS "Reported value"
+        FROM example_groups AS g
+        JOIN differing_financial_fields USING (SERIES_ID, exact_date)
+        JOIN repeated_financial_values AS f USING (SERIES_ID, exact_date, financial_field)
+        ORDER BY g.has_amendment DESC, f.SERIES_ID, f.exact_date, f.financial_field,
+            f.FILING_DATE, f.ACCESSION_NUMBER
+    """).df()
+
+    mo.vstack([mo.ui.table(financial_summary, selection=None), mo.ui.table(financial_examples, page_size=12, selection=None),])
+    return financial_examples, financial_summary
+
+
+@app.cell(hide_code=True)
+def _(financial_summary, mo):
+    _totals = financial_summary.set_index("Filing group").loc["All groups"]
+    mo.md(f"""
+        **Interpretation.** Of {_totals["Groups"]:,} repeated series-date groups,
+        {_totals["Financially identical"]:,} agree across all ten financial fields and
+        {_totals["Different"]:,} differ.
+        Among the differing groups,
+        {_totals["Missing vs. reported"]:,} have missing-versus-reported values,
+        and {_totals["Different reported amounts"]:,} have different reported amounts.
     """)
     return
 
