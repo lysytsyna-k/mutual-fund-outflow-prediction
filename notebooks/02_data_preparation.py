@@ -7,6 +7,8 @@ same series ID and exact report date.
 
 3. Selects the latest usable filing date for each series ID and exact report date,
 then resolves ties by comparing financial values and accession order.
+
+4. Classifies the selected filings using the available N-CEN fund classification data.
 """
 
 import marimo
@@ -569,6 +571,180 @@ def _(mo, selection_summary):
     date. 
     """)
     return
+
+
+@app.cell
+def _(mo, source_connection):
+    etf_column_check = source_connection.sql("""
+        SELECT requested.column_name AS "Column",
+            available.name IS NOT NULL AS "Exists"
+        FROM (VALUES ('IS_ETF'), ('IS_ETMF')) AS requested(column_name)
+        LEFT JOIN pragma_table_info('FUND_REPORTED_INFO') AS available
+            ON upper(available.name) = requested.column_name
+        ORDER BY requested.column_name
+    """).df()
+    mo.vstack([
+        mo.md("### ETF and ETMF columns in FUND_REPORTED_INFO"),
+        mo.ui.table(etf_column_check, selection=None),
+    ])
+    return (etf_column_check,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ## N-CEN fund classification
+
+    Form N-CEN is an SEC annual report with ETF, ETMF, and other fund-type
+    indicators. We combine the available reports into one classification per
+    SERIES_ID and join it to finalized N-PORT filings on SERIES_ID.
+    Unmatched series are absent from the loaded N-CEN data.
+    """)
+    return
+
+
+@app.cell
+def _(historical_connection, mo):
+    from pathlib import Path as NcenPath
+
+    ncen_path = (NcenPath(__file__).resolve().parents[1] / "data" / "processed" / "ncen_fund_classification.parquet")
+    historical_connection.read_parquet(ncen_path.as_posix()).create_view("ncen_fund_filings", replace=True)
+    source_quarters = historical_connection.sql("""
+        SELECT SOURCE_YEAR AS "Source year", SOURCE_QUARTER AS "Source quarter",
+            count(*) AS "N-CEN fund rows"
+        FROM ncen_fund_filings
+        GROUP BY SOURCE_YEAR, SOURCE_QUARTER
+        ORDER BY SOURCE_YEAR, SOURCE_QUARTER
+    """).df()
+    ncen_connection = historical_connection
+    mo.vstack([mo.md("### Source quarters in the Parquet"), mo.ui.table(source_quarters, selection=None),])
+    return (ncen_connection,)
+
+
+@app.cell
+def _(mo, ncen_connection):
+    ncen_connection.execute("""
+        CREATE OR REPLACE TEMP VIEW ncen_filing_types AS
+        SELECT upper(trim(f.SERIES_ID)) AS SERIES_ID, f.ACCESSION_NUMBER,
+            f.REPORT_ENDING_PERIOD AS report_period, f.FILING_DATE AS ncen_filing_date,
+            f.SOURCE_YEAR, f.SOURCE_QUARTER, f.INVESTMENT_COMPANY_TYPE, f.IS_ETF, f.IS_ETMF,
+            CASE
+                WHEN f.IS_ETF = 'Y' AND f.IS_ETMF = 'Y' THEN 'Conflicting flags'
+                WHEN f.IS_ETF = 'Y' THEN 'Confirmed ETF'
+                WHEN f.IS_ETMF = 'Y' THEN 'Confirmed ETMF'
+                WHEN 'Y' IN (f.IS_INTERVAL, f.IS_MONEY_MARKET, f.IS_MULTI_INVERSE_INDEX)
+                    OR f.INVESTMENT_COMPANY_TYPE IN ('N-1', 'N-2', 'N-3', 'N-4', 'N-5', 'N-6', 'S-6')
+                    THEN 'Other identified fund type'
+                WHEN f.INVESTMENT_COMPANY_TYPE = 'N-1A'
+                    AND ('Y' IN (f.IS_FUND_TYPE_NA, f.IS_INDEX, f.IS_FUND_OF_FUND,
+                        f.IS_MASTER_FEEDER, f.IS_TARGET_DATE, f.IS_UNDERLYING_FUND)
+                        OR (f.IS_ETF = 'N' AND f.IS_ETMF = 'N'))
+                    THEN 'Potential traditional mutual fund'
+                ELSE 'Unknown'
+            END AS filing_classification
+        FROM ncen_fund_filings AS f
+        WHERE nullif(trim(f.SERIES_ID), '') IS NOT NULL;
+
+        CREATE OR REPLACE TEMP VIEW ncen_series_classification AS
+        SELECT SERIES_ID,
+            count(DISTINCT report_period) AS distinct_report_periods,
+            count(DISTINCT filing_classification) FILTER (
+                WHERE filing_classification NOT IN ('Unknown', 'Conflicting flags')
+            ) AS identified_classifications,
+            bool_or(filing_classification = 'Conflicting flags')
+                OR identified_classifications > 1 AS has_conflict,
+            CASE WHEN NOT has_conflict AND identified_classifications = 1
+                THEN min(filing_classification) FILTER (
+                    WHERE filing_classification NOT IN ('Unknown', 'Conflicting flags')
+                )
+                ELSE 'Unknown or conflicting'
+            END AS fund_classification
+        FROM ncen_filing_types
+        GROUP BY SERIES_ID;
+
+        CREATE OR REPLACE TEMP VIEW classified_fund_filings AS
+        SELECT nport.*, ncen.SERIES_ID IS NOT NULL AS ncen_matched,
+            coalesce(ncen.fund_classification, 'Unknown or conflicting') AS fund_classification,
+            coalesce(ncen.has_conflict, false) AS ncen_classification_conflict
+        FROM finalized_fund_filings AS nport
+        LEFT JOIN ncen_series_classification AS ncen
+            ON upper(trim(nport.SERIES_ID)) = ncen.SERIES_ID;
+    """)
+    classification_connection = ncen_connection
+    mo.md("""
+    ### Classification rules
+
+    ETF and ETMF flags take priority. Other identified types include money
+    market and interval funds and specified non-N-1A registration types.
+    Potential traditional mutual funds require N-1A registration plus a
+    qualifying series-level indicator or explicit negative ETF and ETMF flags.
+
+    Conflicting flags or different identified types across reports leave a
+    series unresolved. An unknown report adds no conflicting evidence.
+
+    [SEC N-CEN data dictionary](https://www.sec.gov/files/ncen_readme.pdf)
+    """)
+    return (classification_connection,)
+
+
+@app.cell
+def _(classification_connection, mo):
+    ncen_match_summary = classification_connection.sql("""
+        SELECT count(DISTINCT SERIES_ID) FILTER (WHERE ncen_matched) AS "N-PORT series matched",
+            count(DISTINCT SERIES_ID) FILTER (WHERE NOT ncen_matched) AS "N-PORT series unmatched",
+            (SELECT count(*) FROM ncen_series_classification
+                WHERE distinct_report_periods > 1) AS "N-CEN series with multiple report periods",
+            (SELECT count(*) FROM ncen_series_classification
+                WHERE identified_classifications > 1) AS "N-CEN series with contradictory reports",
+            count(DISTINCT SERIES_ID) FILTER (WHERE ncen_classification_conflict)
+                AS "Matched N-PORT series with conflicts"
+        FROM classified_fund_filings
+    """).df()
+    ncen_classification_summary = classification_connection.sql("""
+        WITH counts AS (
+            SELECT fund_classification, count(DISTINCT SERIES_ID) AS series_count,
+                count(*) AS record_count
+            FROM classified_fund_filings
+            GROUP BY fund_classification
+        )
+        SELECT choices.fund_classification AS "Classification",
+            coalesce(series_count, 0) AS "Series",
+            coalesce(record_count, 0) AS "Finalized records"
+        FROM (VALUES
+            (1, 'Confirmed ETF'), (2, 'Confirmed ETMF'), (3, 'Other identified fund type'),
+            (4, 'Potential traditional mutual fund'), (5, 'Unknown or conflicting')
+        ) AS choices(position, fund_classification)
+        LEFT JOIN counts USING (fund_classification)
+        ORDER BY position
+    """).df()
+    ncen_conflict_details = classification_connection.sql("""
+        SELECT DISTINCT r.SERIES_ID, r.report_period, r.ncen_filing_date,
+            r.ACCESSION_NUMBER, r.IS_ETF, r.IS_ETMF, r.filing_classification
+        FROM ncen_filing_types AS r
+        JOIN ncen_series_classification AS c USING (SERIES_ID)
+        WHERE c.has_conflict
+        ORDER BY r.SERIES_ID, r.report_period, r.ncen_filing_date, r.ACCESSION_NUMBER
+    """).df()
+    _original, _classified, _unique = classification_connection.sql("""
+        SELECT (SELECT count(*) FROM finalized_fund_filings), count(*),
+            count(DISTINCT (SERIES_ID, REPORT_DATE))
+        FROM classified_fund_filings
+    """).fetchall()[0]
+    if not _original == _classified == _unique:
+        raise ValueError("N-CEN classification changed the number or uniqueness of N-PORT filings.")
+
+    mo.vstack([
+        mo.md("### N-PORT match and classification counts"),
+        mo.ui.table(ncen_match_summary, selection=None),
+        mo.ui.table(ncen_classification_summary, selection=None),
+        mo.md("No classification conflicts in the loaded N-CEN reports.")
+        if ncen_conflict_details.empty
+        else mo.vstack([
+            mo.md("### N-CEN reports with conflicting evidence"),
+            mo.ui.table(ncen_conflict_details, page_size=10, selection=None),
+        ]),
+    ])
+    return ncen_match_summary, ncen_classification_summary, ncen_conflict_details
 
 
 if __name__ == "__main__":
