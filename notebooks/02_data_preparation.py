@@ -4,6 +4,9 @@ filings change when grouped by calendar quarter or exact report date.
 
 2. Compares net assets and all nine monthly flow fields for filings with the
 same series ID and exact report date.
+
+3. Selects the latest usable filing date for each series ID and exact report date,
+then resolves ties by comparing financial values and accession order.
 """
 
 import marimo
@@ -250,7 +253,9 @@ def _(exact_summary, mo, quarter_summary, unamended_summary):
 
 @app.cell(hide_code=True)
 def _(mo):
-    mo.md("""## Financial differences between repeated filings""")
+    mo.md("""
+    ## Financial differences between repeated filings
+    """)
     return
 
 
@@ -337,7 +342,7 @@ def _(date_connection, mo):
     """).df()
 
     mo.vstack([mo.ui.table(financial_summary, selection=None), mo.ui.table(financial_examples, page_size=12, selection=None),])
-    return financial_examples, financial_summary
+    return (financial_summary,)
 
 
 @app.cell(hide_code=True)
@@ -350,6 +355,218 @@ def _(financial_summary, mo):
         Among the differing groups,
         {_totals["Missing vs. reported"]:,} have missing-versus-reported values,
         and {_totals["Different reported amounts"]:,} have different reported amounts.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ## Historical Filing Selection
+    """)
+    return
+
+
+@app.cell
+def _(date_connection):
+    date_connection.execute("""
+        -- Rank valid filing dates newest first within each series and report date
+        CREATE OR REPLACE TEMP VIEW ranked_historical_filings AS
+        SELECT filing.*,
+            CASE WHEN isfinite(parsed_date) THEN parsed_date END AS usable_filing_date,
+            rank() OVER (
+                PARTITION BY SERIES_ID, exact_date
+                ORDER BY usable_filing_date DESC NULLS LAST
+            ) AS filing_date_rank
+        FROM filing_keys AS filing
+        CROSS JOIN LATERAL (SELECT try_cast(FILING_DATE AS DATE) AS parsed_date)
+        WHERE nullif(trim(SERIES_ID), '') IS NOT NULL AND isfinite(exact_date);
+
+        -- Classify each group using only the latest usable date's financial values
+        CREATE OR REPLACE TEMP VIEW historical_filing_outcomes AS
+        SELECT SERIES_ID, exact_date, count(*) AS filing_count,
+            max(usable_filing_date) AS latest_filing_date,
+            count(usable_filing_date) FILTER (WHERE filing_date_rank = 1) AS latest_filing_count,
+            count(DISTINCT (
+                NET_ASSETS,
+                SALES_FLOW_MON1, SALES_FLOW_MON2, SALES_FLOW_MON3,
+                REDEMPTION_FLOW_MON1, REDEMPTION_FLOW_MON2, REDEMPTION_FLOW_MON3,
+                REINVESTMENT_FLOW_MON1, REINVESTMENT_FLOW_MON2, REINVESTMENT_FLOW_MON3
+            )) FILTER (WHERE filing_date_rank = 1
+                AND usable_filing_date IS NOT NULL) AS latest_financial_versions,
+            CASE
+                WHEN latest_filing_count = 0 THEN 'Unresolved: no usable filing date'
+                WHEN filing_count = 1 THEN 'Selected: single filing'
+                WHEN latest_filing_count = 1 THEN 'Selected: unique latest filing date'
+                WHEN latest_financial_versions = 1 THEN 'Selected: identical-value tie'
+                ELSE 'Unresolved: conflicting latest filings'
+            END AS selection_outcome
+        FROM ranked_historical_filings
+        GROUP BY SERIES_ID, exact_date;
+
+        -- Keep only resolved candidates
+        CREATE OR REPLACE TEMP VIEW finalized_fund_filings AS
+        SELECT filing.SERIES_ID, filing.SERIES_NAME, filing.ACCESSION_NUMBER,
+            filing.exact_date AS REPORT_DATE, filing.FILING_DATE, filing.SUB_TYPE,
+            filing.IS_LAST_FILING, filing.NET_ASSETS,
+            filing.SALES_FLOW_MON1, filing.SALES_FLOW_MON2, filing.SALES_FLOW_MON3,
+            filing.REDEMPTION_FLOW_MON1, filing.REDEMPTION_FLOW_MON2, filing.REDEMPTION_FLOW_MON3,
+            filing.REINVESTMENT_FLOW_MON1, filing.REINVESTMENT_FLOW_MON2, filing.REINVESTMENT_FLOW_MON3,
+            filing.reporting_year, filing.reporting_quarter, outcome.selection_outcome AS selection_reason
+        FROM ranked_historical_filings AS filing
+        JOIN historical_filing_outcomes AS outcome USING (SERIES_ID, exact_date)
+        WHERE filing.filing_date_rank = 1 AND starts_with(outcome.selection_outcome, 'Selected:')
+        QUALIFY row_number() OVER (
+            PARTITION BY filing.SERIES_ID, filing.exact_date
+            ORDER BY filing.ACCESSION_NUMBER ASC NULLS LAST
+        ) = 1;
+    """)
+    historical_connection = date_connection
+    return (historical_connection,)
+
+
+@app.cell
+def _(historical_connection, mo):
+    selection_summary = historical_connection.sql("""
+        WITH input AS (
+            SELECT count(*) AS joined_rows,
+                count(*) FILTER (WHERE nullif(trim(SERIES_ID), '') IS NULL) AS missing_id,
+                count(*) FILTER (WHERE REPORT_DATE IS NULL) AS missing_report_date,
+                count(*) FILTER (WHERE REPORT_DATE IS NOT NULL
+                    AND NOT coalesce(isfinite(try_cast(REPORT_DATE AS DATE)), false))
+                    AS invalid_report_date,
+                count(*) FILTER (WHERE nullif(trim(SERIES_ID), '') IS NULL
+                    OR NOT coalesce(isfinite(try_cast(REPORT_DATE AS DATE)), false))
+                    AS ineligible_rows
+            FROM joined_filings
+        ), eligible AS (
+            SELECT count(*) AS groups, count(*) FILTER (WHERE filing_count > 1) AS repeated,
+                count(DISTINCT SERIES_ID) AS series,
+                count(*) FILTER (WHERE starts_with(selection_outcome, 'Unresolved:')) AS unresolved
+            FROM historical_filing_outcomes
+        ), final AS (
+            SELECT count(*) AS selected_rows, count(DISTINCT SERIES_ID) AS retained_series
+            FROM finalized_fund_filings
+        )
+        SELECT metric AS "Metric", records AS "Count"
+        FROM input, eligible, final,
+            LATERAL (VALUES
+                (1, 'Original joined records', joined_rows),
+                (2, 'Records missing SERIES_ID', missing_id),
+                (3, 'Records missing REPORT_DATE', missing_report_date),
+                (4, 'Records with invalid non-null REPORT_DATE', invalid_report_date),
+                (5, 'Ineligible records (either key issue)', ineligible_rows),
+                (6, 'Eligible series-date groups', groups),
+                (7, 'Eligible groups with multiple filings', repeated),
+                (8, 'Eligible distinct series', series),
+                (9, 'Unresolved groups', unresolved),
+                (10, 'Final selected records', selected_rows),
+                (11, 'Distinct series retained', retained_series)
+            ) AS metrics(position, metric, records)
+        ORDER BY position
+    """).df()
+
+    selection_counts = historical_connection.sql("""
+        WITH counts AS (
+            SELECT selection_outcome, count(*) AS groups
+            FROM historical_filing_outcomes
+            GROUP BY selection_outcome
+        )
+        SELECT outcomes.selection_outcome AS "Outcome",
+            coalesce(counts.groups, 0) AS "Groups"
+        FROM (VALUES
+            (1, 'Selected: single filing'),
+            (2, 'Selected: unique latest filing date'),
+            (3, 'Selected: identical-value tie'),
+            (4, 'Unresolved: conflicting latest filings'),
+            (5, 'Unresolved: no usable filing date')
+        ) AS outcomes(position, selection_outcome)
+        LEFT JOIN counts USING (selection_outcome)
+        ORDER BY outcomes.position
+    """).df()
+
+    selection_validation = historical_connection.sql("""
+        WITH eligible AS (
+            SELECT DISTINCT SERIES_ID, exact_date
+            FROM joined_filings
+            CROSS JOIN LATERAL (SELECT try_cast(REPORT_DATE AS DATE) AS exact_date)
+            WHERE nullif(trim(SERIES_ID), '') IS NOT NULL AND isfinite(exact_date)
+        ), selected AS (
+            SELECT SERIES_ID, REPORT_DATE AS exact_date, count(*) AS records
+            FROM finalized_fund_filings
+            GROUP BY SERIES_ID, REPORT_DATE
+        )
+        SELECT
+            count(*) FILTER (WHERE coalesce(records, 0) > 1) AS repeated_final_keys,
+            count(*) FILTER (
+                WHERE eligible.exact_date IS NULL OR selection_outcome IS NULL
+                    OR NOT coalesce(
+                        (starts_with(selection_outcome, 'Selected:') AND coalesce(records, 0) = 1)
+                        OR (starts_with(selection_outcome, 'Unresolved:') AND records IS NULL),
+                        false
+                    )
+            ) AS accounting_errors
+        FROM eligible
+        FULL JOIN historical_filing_outcomes USING (SERIES_ID, exact_date)
+        FULL JOIN selected USING (SERIES_ID, exact_date)
+    """).fetchall()
+    if selection_validation != [(0, 0)]:
+        raise ValueError(f"Historical filing selection failed validation: {selection_validation}")
+
+    mo.vstack([mo.md("### Before and after"), mo.ui.table(selection_summary, page_size=15, selection=None), mo.md("### Selection outcomes"), mo.ui.table(selection_counts, selection=None),])
+    return (selection_summary,)
+
+
+@app.cell
+def _(historical_connection, mo):
+    selection_examples = historical_connection.sql("""
+        WITH examples AS (
+            SELECT *
+            FROM historical_filing_outcomes
+            WHERE starts_with(selection_outcome, 'Selected:')
+            QUALIFY row_number() OVER (
+                PARTITION BY selection_outcome
+                ORDER BY SERIES_ID, exact_date
+            ) <= 2
+        )
+        SELECT e.selection_outcome AS "Outcome", f.SERIES_ID, f.REPORT_DATE,
+            e.filing_count AS "Filings in group",
+            e.latest_filing_count AS "Filings on latest date",
+            f.ACCESSION_NUMBER, f.FILING_DATE, f.SUB_TYPE
+        FROM examples AS e
+        JOIN finalized_fund_filings AS f
+            ON e.SERIES_ID = f.SERIES_ID AND e.exact_date = f.REPORT_DATE
+        ORDER BY e.selection_outcome, f.SERIES_ID, f.REPORT_DATE
+    """).df()
+    unresolved_cases = historical_connection.sql("""
+        SELECT o.SERIES_ID, o.exact_date AS REPORT_DATE,
+            o.selection_outcome AS "Reason", o.filing_count AS "Filings in group",
+            o.latest_filing_date AS "Latest usable filing date",
+            f.FILING_DATE, f.ACCESSION_NUMBER, f.SUB_TYPE
+        FROM historical_filing_outcomes AS o
+        JOIN ranked_historical_filings AS f USING (SERIES_ID, exact_date)
+        WHERE starts_with(o.selection_outcome, 'Unresolved:') AND f.filing_date_rank = 1
+        ORDER BY o.selection_outcome, o.SERIES_ID, o.exact_date, f.ACCESSION_NUMBER
+    """).df()
+
+    mo.vstack([mo.md("### Examples of selected filings"), mo.ui.table(selection_examples, selection=None), mo.md("### Unresolved cases"), mo.md("No unresolved groups.") if unresolved_cases.empty else mo.ui.table(unresolved_cases, selection=None),])
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo, selection_summary):
+    _counts = selection_summary.set_index("Metric")["Count"]
+    _eligible = _counts["Eligible series-date groups"]
+    _selected = _counts["Final selected records"]
+    _retention = f" ({_selected / _eligible:.2%})" if _eligible else ""
+    mo.md(f"""
+    The selection retains {_selected:,} of {_eligible:,} eligible series-date
+    groups{_retention}, spanning {_counts["Distinct series retained"]:,} series.
+
+    `finalized_fund_filings` represents the latest versions available in this
+    extract and can support historical outcome construction. Historical
+    predictors must use only filings publicly available by each prediction
+    date. 
     """)
     return
 
