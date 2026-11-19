@@ -9,6 +9,8 @@ same series ID and exact report date.
 then resolves ties by comparing financial values and accession order.
 
 4. Classifies the selected filings using the available N-CEN fund classification data.
+
+5. Finalizes the modeling cohort.
 """
 
 import marimo
@@ -632,7 +634,7 @@ def _(mo, ncen_connection):
                 WHEN f.IS_ETF = 'Y' AND f.IS_ETMF = 'Y' THEN 'Conflicting flags'
                 WHEN f.IS_ETF = 'Y' THEN 'Confirmed ETF'
                 WHEN f.IS_ETMF = 'Y' THEN 'Confirmed ETMF'
-                WHEN 'Y' IN (f.IS_INTERVAL, f.IS_MONEY_MARKET, f.IS_MULTI_INVERSE_INDEX)
+                WHEN 'Y' IN (f.IS_INTERVAL, f.IS_MONEY_MARKET)
                     OR f.INVESTMENT_COMPANY_TYPE IN ('N-1', 'N-2', 'N-3', 'N-4', 'N-5', 'N-6', 'S-6')
                     THEN 'Other identified fund type'
                 WHEN f.INVESTMENT_COMPANY_TYPE = 'N-1A'
@@ -745,6 +747,62 @@ def _(classification_connection, mo):
         ]),
     ])
     return ncen_match_summary, ncen_classification_summary, ncen_conflict_details
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ## Candidate mutual fund filings
+
+    The existing N-CEN rule considers the ETF and ETMF flags, other identified
+    fund types, and N-1A registration. Potential traditional mutual funds require
+    N-1A registration plus a qualifying series-level indicator or explicit negative
+    ETF and ETMF flags. Blank ETF flags alone do not establish eligibility.
+
+    The candidate view keeps all finalized reporting dates for eligible series.
+    Confirmed ETFs, ETMFs, and other identified fund types are outside the target
+    cohort. Unknown or conflicting classifications lack sufficient evidence for
+    inclusion. Potential classifications still carry uncertainty.
+
+    The N-CEN classifications come from 2025 filings and are applied retrospectively
+    to the 2023-2025 N-PORT histories for cohort selection. Historical predictors
+    require information that was available at each prediction date.
+    """)
+    return
+
+
+@app.cell
+def _(classification_connection, mo):
+    classification_connection.execute("""
+        CREATE OR REPLACE TEMP VIEW candidate_mutual_fund_filings AS
+        SELECT * EXCLUDE (ncen_matched, fund_classification, ncen_classification_conflict)
+        FROM classified_fund_filings
+        WHERE fund_classification = 'Potential traditional mutual fund'
+    """)
+    candidate_summary = classification_connection.sql("""
+        SELECT count(DISTINCT SERIES_ID) AS "Candidate series",
+            count(*) AS "Candidate historical records",
+            round(100.0 * count(*) /
+                nullif((SELECT count(*) FROM finalized_fund_filings), 0), 2)
+                AS "Finalized records retained (%)",
+            count(*) - count(DISTINCT (SERIES_ID, REPORT_DATE)) AS "Duplicate series-date keys"
+        FROM candidate_mutual_fund_filings
+    """).df()
+    excluded_classifications = classification_connection.sql("""
+        SELECT fund_classification AS "Classification",
+            count(*) AS "Excluded records"
+        FROM classified_fund_filings
+        WHERE fund_classification <> 'Potential traditional mutual fund'
+        GROUP BY fund_classification
+        ORDER BY "Excluded records" DESC, "Classification"
+    """).df()
+
+    mo.vstack([
+        mo.ui.table(candidate_summary, selection=None),
+        mo.md("### Records outside the candidate view"),
+        mo.ui.table(excluded_classifications, selection=None),
+    ])
+    return candidate_summary, excluded_classifications
 
 
 if __name__ == "__main__":
