@@ -92,8 +92,8 @@ Raw and processed datasets are excluded from Git to avoid uploading large files.
 - [x] Initial SEC N-PORT data downloaded
 - [x] Data availability and basic quality inspected
 - [x] Project proposal prepared
-- [ ] Complete exploratory data analysis
-- [ ] Identify eligible funds and prepare the modeling data
+- [x] Complete exploratory data analysis
+- [x] Identify eligible funds and prepare the modeling data
 - [ ] Engineer predictive features
 - [ ] Train and tune models
 - [ ] Evaluate and interpret results
