@@ -4,7 +4,8 @@ This notebook uses the candidate mutual fund filings from Notebook 02.
 2. Identifies the next-quarter outflow for each filing and flags eligible outcomes.
 3. Proposes chronological splits for training, validation, and testing.
 4. Defines a binary target for large next-quarter outflows based on the 90th percentile of the training split.
-
+5. Constructs candidate predictors from available N-PORT financial variables, covering fund characteristics,
+investor flows, historical trends, and volatility. Excludes identifiers and information unavailable at prediction time.
 """
 
 import marimo
@@ -245,6 +246,135 @@ def _(chronological_outcomes, connection, mo):
     that threshold receives a label of 1. All other outcomes receive 0."""),
     mo.ui.table(target_summary, selection=None),])
     return labeled_outcomes, target_summary, training_outflow_threshold
+
+
+@app.cell
+def _(connection, fund_quarterly_outflows):
+    predictor_history = connection.sql("""
+        WITH reports AS (
+            SELECT *, row_number() OVER series_history AS report_number,
+                lag(FILING_DATE) OVER series_history AS previous_filing_date,
+                lead(days_since_previous_report) OVER series_history AS gap_to_following_report
+            FROM fund_quarterly_outflows
+            WINDOW series_history AS (PARTITION BY SERIES_ID ORDER BY REPORT_DATE)
+        ), history AS (
+            SELECT current.SERIES_ID, current.REPORT_DATE,
+                current.report_number - past.report_number AS quarters_back,
+                past.FILING_DATE <= current.FILING_DATE AS filing_available,
+                past.days_since_previous_report BETWEEN 60 AND 120
+                    AND past.previous_filing_date <= current.FILING_DATE
+                    AND past.previous_net_assets > 0 AS can_normalize,
+                past.gap_to_following_report, past.previous_net_assets,
+                past.NET_ASSETS, past.net_outflow, past.net_outflow_rate,
+                past.quarterly_sales, past.quarterly_redemptions, past.quarterly_reinvestments
+            FROM reports AS current
+            JOIN reports AS past ON current.SERIES_ID = past.SERIES_ID
+                AND past.report_number <= current.report_number
+        ), available_history AS (
+            SELECT *,
+                CASE
+                    WHEN quarters_back > 0 AND gap_to_following_report NOT BETWEEN 60 AND 120
+                        THEN 'gap'
+                    WHEN filing_available IS DISTINCT FROM true OR net_outflow IS NULL
+                        THEN 'unknown'
+                    WHEN net_outflow <= 0 THEN 'nonpositive'
+                END AS streak_stop,
+                CASE WHEN filing_available AND can_normalize THEN net_outflow_rate END AS outflow_rate,
+                CASE WHEN filing_available AND can_normalize THEN quarterly_sales / previous_net_assets END
+                    AS sales_rate,
+                CASE WHEN filing_available AND can_normalize THEN quarterly_redemptions / previous_net_assets END
+                    AS redemption_rate,
+                CASE WHEN filing_available AND can_normalize THEN quarterly_reinvestments / previous_net_assets END
+                    AS reinvestment_rate
+            FROM history
+        ), history_summary AS (
+            SELECT SERIES_ID, REPORT_DATE,
+                count(*) FILTER (WHERE filing_available) AS available_report_count,
+                bool_or(NOT coalesce(filing_available, false)) AS has_unavailable_history,
+                CASE WHEN arg_min(streak_stop, quarters_back) IS DISTINCT FROM 'unknown' THEN
+                    coalesce(min(quarters_back) FILTER (WHERE streak_stop IS NOT NULL), count(*))
+                END AS observed_outflow_streak,
+                max(CASE WHEN can_normalize AND NET_ASSETS >= 0
+                    THEN NET_ASSETS / previous_net_assets - 1 END)
+                    FILTER (WHERE quarters_back = 0) AS asset_growth_rate,
+                max(outflow_rate) FILTER (WHERE quarters_back = 0) AS current_outflow_rate,
+                max(outflow_rate) FILTER (WHERE quarters_back = 1
+                    AND gap_to_following_report BETWEEN 60 AND 120) AS prior_outflow_rate,
+                max(outflow_rate) FILTER (WHERE quarters_back = 2) AS two_quarters_back_outflow_rate,
+                max(sales_rate) FILTER (WHERE quarters_back = 0) AS current_sales_rate,
+                max(sales_rate) FILTER (WHERE quarters_back = 1
+                    AND gap_to_following_report BETWEEN 60 AND 120) AS prior_sales_rate,
+                max(redemption_rate) FILTER (WHERE quarters_back = 0) AS current_redemption_rate,
+                max(redemption_rate) FILTER (WHERE quarters_back = 1
+                    AND gap_to_following_report BETWEEN 60 AND 120) AS prior_redemption_rate,
+                max(reinvestment_rate) FILTER (WHERE quarters_back = 0) AS current_reinvestment_rate
+            FROM available_history
+            GROUP BY SERIES_ID, REPORT_DATE
+        )
+        SELECT SERIES_ID, REPORT_DATE, has_unavailable_history, available_report_count,
+            observed_outflow_streak, asset_growth_rate,
+            current_sales_rate, current_redemption_rate, current_reinvestment_rate,
+            current_outflow_rate, prior_outflow_rate,
+            (current_outflow_rate + prior_outflow_rate) / 2 AS mean_outflow_rate_2q,
+            (current_outflow_rate + prior_outflow_rate + two_quarters_back_outflow_rate) / 3
+                AS mean_outflow_rate_3q,
+            CASE WHEN current_outflow_rate IS NOT NULL AND prior_outflow_rate IS NOT NULL
+                AND two_quarters_back_outflow_rate IS NOT NULL THEN
+                list_stddev_samp([current_outflow_rate, prior_outflow_rate, two_quarters_back_outflow_rate])
+            END AS outflow_rate_volatility_3q,
+            current_outflow_rate - prior_outflow_rate AS outflow_rate_change,
+            current_sales_rate - prior_sales_rate AS sales_rate_change,
+            current_redemption_rate - prior_redemption_rate AS redemption_rate_change
+        FROM history_summary
+    """)
+    return (predictor_history,)
+
+
+@app.cell
+def _(connection, labeled_outcomes, predictor_history):
+    predictor_history.create_view("fund_predictor_history", replace=True)
+    labeled_outcomes.create_view("labeled_next_quarter_outcomes", replace=True)
+    candidate_features = connection.sql("""
+        SELECT outcomes.*, CASE WHEN NET_ASSETS > 0 THEN ln(NET_ASSETS) END AS log_net_assets,
+            history.* EXCLUDE (SERIES_ID, REPORT_DATE)
+        FROM labeled_next_quarter_outcomes AS outcomes
+        LEFT JOIN fund_predictor_history AS history USING (SERIES_ID, REPORT_DATE)
+    """)
+    candidate_features.create_view("fund_outflow_candidate_features", replace=True)
+    return (candidate_features,)
+
+
+@app.cell
+def _(candidate_features, connection, mo):
+    feature_groups = {"Fund size": ["NET_ASSETS", "log_net_assets", "asset_growth_rate"],
+                      "Investor activity": ["quarterly_sales", "quarterly_redemptions", "quarterly_reinvestments",
+                                            "current_sales_rate", "current_redemption_rate", "current_reinvestment_rate",],
+                      "Recent outflows": ["net_outflow", "current_outflow_rate", "prior_outflow_rate"],
+                      "Historical behavior and volatility": ["mean_outflow_rate_2q", "mean_outflow_rate_3q", "outflow_rate_volatility_3q",],
+                      "Trends": ["outflow_rate_change", "redemption_rate_change", "sales_rate_change"],
+                      "Persistence": ["observed_outflow_streak"],
+                      "Seasonality and history": ["reporting_quarter", "available_report_count"],}
+    _features = [feature for features in feature_groups.values() for feature in features]
+    _missing_rates = candidate_features.aggregate(", ".join(f"round(100.0 * (count(*) - count({feature})) / count(*), 2)"
+                                                            for feature in _features)).fetchall()[0]
+    _missing_by_feature = dict(zip(_features, _missing_rates))
+    feature_summary = [{"Financial meaning": group, "Feature": feature, "Missing (%)": _missing_by_feature[feature]}
+                       for group, features in feature_groups.items() for feature in features]
+    _differences = connection.sql("""
+        WITH original AS (
+            SELECT SERIES_ID, REPORT_DATE, split, large_outflow_next_quarter
+            FROM labeled_next_quarter_outcomes), with_features AS (
+            SELECT SERIES_ID, REPORT_DATE, split, large_outflow_next_quarter
+            FROM fund_outflow_candidate_features)
+        (SELECT * FROM original EXCEPT ALL SELECT * FROM with_features)
+        UNION ALL
+        (SELECT * FROM with_features EXCEPT ALL SELECT * FROM original)
+    """).limit(1).fetchall()
+    if _differences:
+        raise ValueError("Candidate features changed observations, split assignments, or target labels.")
+
+    mo.vstack([mo.md(f"""### Candidate predictors"""), mo.ui.table(feature_summary, selection=None),])
+    return feature_groups, feature_summary
 
 
 if __name__ == "__main__":
