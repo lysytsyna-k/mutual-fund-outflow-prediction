@@ -1,7 +1,10 @@
 """
 This notebook uses the candidate mutual fund filings from Notebook 02.
-It calculates investor outflows from each fund series' reporting history.
-Prediction targets and historical features are planned for later steps.
+1. Calculates investor outflows from each fund series' reporting history.
+2. Identifies the next-quarter outflow for each filing and flags eligible outcomes.
+3. Proposes chronological splits for training, validation, and testing.
+4. Defines a binary target for large next-quarter outflows based on the 90th percentile of the training split.
+
 """
 
 import marimo
@@ -112,7 +115,11 @@ def _(connection, fund_quarterly_outflows):
         WITH next_reports AS (
             SELECT *,
                 lead(REPORT_DATE) OVER series_history AS next_report_date,
-                lead(net_outflow_rate) OVER series_history AS next_net_outflow_rate
+                lead(FILING_DATE) OVER series_history AS next_filing_date,
+                lead(net_outflow_rate) OVER series_history AS next_net_outflow_rate,
+                max(FILING_DATE) FILTER (WHERE ends_with(SUB_TYPE, '/A'))
+                    OVER (series_history ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+                    AS latest_prior_amended_filing_date
             FROM fund_quarterly_outflows
             WINDOW series_history AS (PARTITION BY SERIES_ID ORDER BY REPORT_DATE)
         ), report_gaps AS (
@@ -122,7 +129,9 @@ def _(connection, fund_quarterly_outflows):
         SELECT *,
             coalesce(days_until_next_report BETWEEN 60 AND 120, false)
                 AS has_consecutive_next_quarter,
-            FILING_DATE >= next_report_date AS filing_on_or_after_next_report
+            FILING_DATE >= next_report_date AS filing_on_or_after_next_report,
+            has_consecutive_next_quarter AND next_net_outflow_rate IS NOT NULL
+                AND FILING_DATE < next_report_date AS is_eligible_outcome
         FROM report_gaps
     """)
     next_quarter_outflows.create_view("fund_next_quarter_outflows", replace=True)
@@ -139,8 +148,7 @@ def _(mo, next_quarter_outflows):
         count(*) FILTER (WHERE has_consecutive_next_quarter AND next_net_outflow_rate IS NULL)
             AS "Consecutive next report with missing rate",
         count(*) FILTER (WHERE filing_on_or_after_next_report) AS "Filed on or after next report",
-        count(*) FILTER (WHERE has_consecutive_next_quarter AND next_net_outflow_rate IS NOT NULL
-            AND FILING_DATE < next_report_date) AS "Eligible outcomes"
+        count(*) FILTER (WHERE is_eligible_outcome) AS "Eligible outcomes"
     """).df()
     mo.vstack([
         mo.md("""
@@ -149,6 +157,94 @@ def _(mo, next_quarter_outflows):
         and a current filing date before the next report date."""),
         mo.ui.table(next_quarter_summary, selection=None),])
     return (next_quarter_summary,)
+
+
+@app.cell
+def _(mo, next_quarter_outflows):
+    eligible_outcomes = next_quarter_outflows.filter("is_eligible_outcome")
+    eligible_outcomes_by_year = (
+        eligible_outcomes.aggregate("""
+            year(FILING_DATE) AS "Prediction year",
+            year(next_report_date) AS "Next-report year",
+            count(*) AS "Eligible outcomes"
+        """).order('"Prediction year", "Next-report year"').df())
+    mo.vstack([mo.md("### Eligible outcomes by prediction year and next-report year"),
+               mo.ui.table(eligible_outcomes_by_year, selection=None),])
+    return (eligible_outcomes,)
+
+
+@app.cell
+def _(connection, eligible_outcomes, mo):
+    eligible_outcomes.create_view("eligible_next_quarter_outcomes", replace=True)
+    split_candidates = connection.sql("""
+        WITH periods AS (
+            SELECT * FROM (VALUES
+                ('Train', DATE '2023-01-01', DATE '2025-01-01'),
+                ('Validation', DATE '2025-01-01', DATE '2025-07-01'),
+                ('Test', DATE '2025-07-01', DATE '2026-01-01')
+            ) AS periods(split, period_start, period_end)
+        )
+        SELECT outcomes.*, FILING_DATE AS prediction_date,
+            split, period_start, period_end,
+            split <> 'Test' AND (next_filing_date IS NULL OR next_filing_date >= period_end)
+                AS excluded_by_cutoff,
+            coalesce(latest_prior_amended_filing_date > FILING_DATE, false)
+                AS has_later_historical_amendment
+        FROM eligible_next_quarter_outcomes AS outcomes
+        JOIN periods ON FILING_DATE >= period_start AND FILING_DATE < period_end
+    """)
+    chronological_outcomes = split_candidates.filter("NOT excluded_by_cutoff")
+    split_summary = (
+        split_candidates.aggregate("""
+            split AS "Split",
+            concat(period_start, ' to ', period_end - 1) AS "Prediction date range",
+            count(*) AS "Original eligible observations",
+            count(*) FILTER (WHERE excluded_by_cutoff) AS "Excluded by cutoff",
+            count(*) FILTER (WHERE NOT excluded_by_cutoff) AS "Final retained observations"
+        """, group_expr="split, period_start, period_end")
+        .order('"Prediction date range"')
+        .df()
+    )
+    retained_counts = split_summary["Final retained observations"]
+    retained_percentages = 100 * retained_counts / retained_counts.sum()
+    split_summary["Percentage of total retained"] = retained_percentages.round(1)
+    train_pct, validation_pct, test_pct = retained_percentages
+    mo.vstack([mo.md(f"""### Chronological splits
+    The split is {train_pct:.1f}/{validation_pct:.1f}/{test_pct:.1f}.
+    """), mo.ui.table(split_summary, selection=None),])
+    return chronological_outcomes, split_summary
+
+
+@app.cell
+def _(chronological_outcomes, connection, mo):
+    training_outflow_threshold = (chronological_outcomes.filter("split = 'Train'")
+                                  .aggregate("quantile_cont(next_net_outflow_rate, 0.90)")
+                                  .fetchall()[0][0])
+    chronological_outcomes.create_view("retained_next_quarter_outcomes", replace=True)
+    labeled_outcomes = connection.sql("""
+        SELECT *,
+            CASE WHEN next_net_outflow_rate >= ? THEN 1 ELSE 0 END
+                AS large_outflow_next_quarter
+        FROM retained_next_quarter_outcomes
+    """, params=[training_outflow_threshold])
+
+    target_summary = (
+        labeled_outcomes.aggregate("""
+            split AS "Split",
+            count(*) AS "Observations",
+            count(*) FILTER (WHERE large_outflow_next_quarter = 1) AS "Positive examples",
+            count(*) FILTER (WHERE large_outflow_next_quarter = 0) AS "Negative examples",
+            round(100 * avg(large_outflow_next_quarter), 2) AS "Positive examples (%)"
+        """, group_expr="split")
+        .order("CASE split WHEN 'Train' THEN 1 WHEN 'Validation' THEN 2 ELSE 3 END")
+        .df()
+    )
+    mo.vstack([mo.md(f"""### Large next-quarter outflow target
+    The retained training rows give a 90th-percentile outflow rate of
+    **{training_outflow_threshold:.2%}**. In every split, an outcome at or above
+    that threshold receives a label of 1. All other outcomes receive 0."""),
+    mo.ui.table(target_summary, selection=None),])
+    return labeled_outcomes, target_summary, training_outflow_threshold
 
 
 if __name__ == "__main__":
