@@ -48,7 +48,7 @@ def _():
             CREATE TEMP VIEW {_table} AS
             SELECT * FROM read_parquet(getvariable('{_variable}'), hive_partitioning = false)
         """)
-    return (source_connection,)
+    return Path, source_connection
 
 
 @app.cell
@@ -801,8 +801,42 @@ def _(classification_connection, mo):
         mo.ui.table(candidate_summary, selection=None),
         mo.md("### Records outside the candidate view"),
         mo.ui.table(excluded_classifications, selection=None),
-    ])
-    return candidate_summary, excluded_classifications
+])
+    candidate_connection = classification_connection
+    return candidate_connection, candidate_summary, excluded_classifications
+
+
+@app.cell
+def _(Path, candidate_connection, mo):
+    from tempfile import TemporaryDirectory
+
+    export_path = (Path(__file__).resolve().parents[1] / "data" / "processed" / "candidate_mutual_fund_filings.parquet")
+    export_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with TemporaryDirectory(dir=export_path.parent) as _temp_dir:
+        _temp_path = Path(_temp_dir) / export_path.name
+        candidate_connection.execute(
+            "COPY (SELECT * FROM candidate_mutual_fund_filings) TO ? (FORMAT PARQUET)",
+            [str(_temp_path)],)
+        _source_records, _exported_records, _keys_match = candidate_connection.execute(
+            """
+            WITH source_keys AS (
+                SELECT SERIES_ID, REPORT_DATE FROM candidate_mutual_fund_filings
+            ), exported_keys AS (
+                SELECT SERIES_ID, REPORT_DATE FROM read_parquet(?)
+            )
+            SELECT (SELECT count(*) FROM source_keys),
+                (SELECT count(*) FROM exported_keys),
+                NOT EXISTS (SELECT * FROM source_keys EXCEPT SELECT * FROM exported_keys)
+                AND NOT EXISTS (SELECT * FROM exported_keys EXCEPT SELECT * FROM source_keys)
+            """,
+            [str(_temp_path)],).fetchone()
+        if _source_records != _exported_records or not _keys_match:
+            raise ValueError("Candidate Parquet export differs in record count or series-date keys.")
+        _temp_path.replace(export_path)
+
+    mo.md(f"Exported **{_exported_records:,}** records and verified all distinct series-date keys.")
+    return
 
 
 if __name__ == "__main__":
