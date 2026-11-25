@@ -94,7 +94,7 @@ Raw and processed datasets are excluded from Git to avoid uploading large files.
 - [x] Project proposal prepared
 - [x] Complete exploratory data analysis
 - [x] Identify eligible funds and prepare the modeling data
-- [ ] Engineer predictive features
+- [x] Engineer predictive features
 - [ ] Train and tune models
 - [ ] Evaluate and interpret results
 - [ ] Prepare final report and presentation
