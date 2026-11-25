@@ -4,7 +4,6 @@ This directory holds exploratory analyses and experiment notebooks.
 
 ## Recommended workflow
 
-- `01_data_exploration.ipynb`: inspect source data quality and distributions.
-- `02_feature_analysis.ipynb`: evaluate candidate signals and missingness.
-- `03_modeling.ipynb`: test baselines and tuned models.
-- `04_evaluation.ipynb`: review metrics and explainability results.
+- `01_data_exploration.py`: explore N-PORT data, reporting coverage, missing values, and data quality.
+- `02_data_preparation.py`: clean N-PORT filings, resolve duplicates and amendments, classify mutual funds using N-CEN, and prepare the candidate dataset.
+- `03_feature_engineering.py`: calculate investor outflows, create prediction targets, engineer historical features, and prepare the modeling dataset.
