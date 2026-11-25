@@ -29,7 +29,7 @@ def _():
     candidate_path = (Path(__file__).resolve().parents[1] / "data" / "processed" / "candidate_mutual_fund_filings.parquet")
     connection = duckdb.connect(":memory:")
     candidate_filings = connection.read_parquet(str(candidate_path))
-    return candidate_filings, connection
+    return Path, candidate_filings, connection
 
 
 @app.cell
@@ -375,6 +375,50 @@ def _(candidate_features, connection, mo):
 
     mo.vstack([mo.md(f"""### Candidate predictors"""), mo.ui.table(feature_summary, selection=None),])
     return feature_groups, feature_summary
+
+
+@app.cell
+def _(Path, connection, feature_groups, mo):
+    from tempfile import TemporaryDirectory
+
+    modeling_dataset_path = (Path(__file__).resolve().parents[1] / "data" / "processed" / "modeling_dataset.parquet")
+    modeling_dataset_path.parent.mkdir(parents=True, exist_ok=True)
+    _feature_names = {name for names in feature_groups.values() for name in names}
+    _source = connection.table("fund_outflow_candidate_features")
+    _expected_counts = dict(_source.aggregate(
+        "split, count(*)", group_expr="split"
+    ).order("CASE split WHEN 'Train' THEN 1 WHEN 'Validation' THEN 2 ELSE 3 END, split").fetchall())
+
+    with TemporaryDirectory(dir=modeling_dataset_path.parent) as _temporary_directory:
+        _temporary_path = Path(_temporary_directory) / modeling_dataset_path.name
+        connection.execute("COPY (SELECT * FROM fund_outflow_candidate_features) TO ? (FORMAT PARQUET)",
+                           [str(_temporary_path)],)
+        _export = connection.read_parquet(str(_temporary_path))
+        _missing_features = _feature_names.difference(_export.columns)
+        if _missing_features:
+            raise ValueError(f"Modeling dataset export is missing candidate features: {sorted(_missing_features)}")
+        if _export.columns != _source.columns or _export.types != _source.types:
+            raise ValueError("Modeling dataset export does not match the source schema.")
+
+        _split_counts = dict(_export.aggregate("split, count(*)", group_expr="split").fetchall())
+        _row_count, _unique_keys = _export.aggregate("count(*), count(DISTINCT (SERIES_ID, REPORT_DATE))").fetchall()[0]
+        if _split_counts != _expected_counts or _row_count != sum(_expected_counts.values()):
+            raise ValueError(f"Unexpected modeling dataset split counts: {_split_counts}")
+        if _row_count != _unique_keys:
+            raise ValueError("Modeling dataset export contains duplicate series and report dates.")
+
+        _differences = connection.execute("""
+            WITH exported AS (SELECT * FROM read_parquet(?))
+            (SELECT * FROM fund_outflow_candidate_features EXCEPT ALL SELECT * FROM exported)
+            UNION ALL
+            (SELECT * FROM exported EXCEPT ALL SELECT * FROM fund_outflow_candidate_features)
+            LIMIT 1
+        """, [str(_temporary_path)]).fetchall()
+        if _differences:
+            raise ValueError("Modeling dataset export differs from the source view.")
+        _temporary_path.replace(modeling_dataset_path)
+
+    return (modeling_dataset_path,)
 
 
 if __name__ == "__main__":
