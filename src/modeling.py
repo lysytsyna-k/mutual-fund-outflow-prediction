@@ -47,6 +47,31 @@ def split_modeling_dataset(dataset: pd.DataFrame) -> dict[str, tuple[pd.DataFram
     return splits
 
 
+def summarize_training_predictors(X_train: pd.DataFrame) -> pd.DataFrame:
+    """Report missingness, infinities, and finite ranges for training predictors."""
+    rows = []
+    for predictor, values in X_train.items():
+        numeric_values = values
+        if pd.api.types.infer_dtype(values, skipna=True) == "decimal":
+            numeric_values = pd.to_numeric(values)
+        positive_infinity = numeric_values.eq(float("inf"))
+        negative_infinity = numeric_values.eq(float("-inf"))
+        row = {"Predictor": predictor, "Dtype": str(values.dtype), "Missing (%)": 100 * values.isna().mean(),
+               "+Inf": positive_infinity.sum(), "-Inf": negative_infinity.sum(), "Min": float("nan"),
+               "Median": float("nan"), "Max": float("nan"), "Extreme range": ""}
+        if pd.api.types.is_numeric_dtype(numeric_values):
+            finite = numeric_values[numeric_values.notna() & ~positive_infinity & ~negative_infinity]
+            if not finite.empty:
+                minimum, maximum = finite.min(), finite.max()
+                quartiles = finite.quantile([0.25, 0.75])
+                iqr = quartiles.loc[0.75] - quartiles.loc[0.25]
+                row.update({"Min": minimum, "Median": finite.median(), "Max": maximum})
+                if maximum - minimum > 100 * iqr:
+                    row["Extreme range"] = "Yes"
+        rows.append(row)
+    return pd.DataFrame(rows).set_index("Predictor")
+
+
 def main() -> None:
     splits = split_modeling_dataset(load_modeling_dataset())
     print(f"{'Split':<12} {'Observations':>12} {'Predictors':>10} {'Positive targets':>16}")
@@ -54,6 +79,10 @@ def main() -> None:
         display_label = "Training" if label == "Train" else label
         print(f"{display_label:<12} {len(y):>12,} {X.shape[1]:>10} {y.eq(1).sum():>16,}")
 
+    X_train, _ = splits["Train"]
+    diagnostics = summarize_training_predictors(X_train)
+    print("\nTraining predictor diagnostics")
+    print(diagnostics.to_string(na_rep="-", formatters={"Missing (%)": "{:.2f}".format}, float_format="{:.6g}".format))
 
 if __name__ == "__main__":
     main()
