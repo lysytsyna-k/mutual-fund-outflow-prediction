@@ -1,5 +1,6 @@
 """Load the modeling dataset and prepare predictors and targets by saved split."""
 
+from argparse import ArgumentParser
 from pathlib import Path
 import pandas as pd
 
@@ -72,8 +73,41 @@ def summarize_training_predictors(X_train: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows).set_index("Predictor")
 
 
+def check_extreme_training_ratios(training: pd.DataFrame) -> None:
+    """Show the five largest absolute values and their calculation inputs."""
+    ratio_inputs = {"asset_growth_rate": ["NET_ASSETS"], 
+                    "current_outflow_rate": 
+                    ["net_outflow", "quarterly_redemptions", "quarterly_sales", 
+                     "quarterly_reinvestments"]}
+    denominator = "previous_net_assets"
+    for ratio, inputs in ratio_inputs.items():
+        values = training[ratio]
+        finite = values[values.abs().lt(float("inf"))]
+        extreme_rows = finite.abs().nlargest(5).index
+        previous_assets = pd.to_numeric(training.loc[finite.index, denominator])
+        bottom_percentile = previous_assets.quantile(0.01)
+        median = previous_assets.median()
+        rows = training.loc[extreme_rows, ["SERIES_ID", "REPORT_DATE", ratio, denominator, *inputs]]
+        extreme_denominators = previous_assets.loc[extreme_rows]
+        small_count = extreme_denominators.le(bottom_percentile).sum()
+        print(f"\n{ratio} | Top {len(rows)} by absolute value")
+        print(rows.to_string(index=False, float_format="{:.6g}".format))
+        print(f"Previous net assets among training rows with a finite ratio "
+              f"(1st percentile ${bottom_percentile:,.2f}, median ${median:,.2f}).")
+        print(f"{small_count} of {len(rows)} extreme rows are at or below the 1st percentile.")
+
+
 def main() -> None:
-    splits = split_modeling_dataset(load_modeling_dataset())
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--extreme-ratios", action="store_true", help="Check the inputs to extreme training ratios.")
+    args = parser.parse_args()
+    dataset = load_modeling_dataset()
+    splits = split_modeling_dataset(dataset)
+    if args.extreme_ratios:
+        X_train, _ = splits["Train"]
+        check_extreme_training_ratios(dataset.loc[X_train.index])
+        return
+
     print(f"{'Split':<12} {'Observations':>12} {'Predictors':>10} {'Positive targets':>16}")
     for label, (X, y) in splits.items():
         display_label = "Training" if label == "Train" else label
