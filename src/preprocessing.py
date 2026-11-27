@@ -1,11 +1,14 @@
-"""Load modeling data, prepare chronological splits, and preprocess numeric predictors with median imputation and optional ratio clipping."""
+"""Load modeling data, prepare chronological splits, and preprocess predictors with optional clipping, median imputation, and scaling."""
 
 from argparse import ArgumentParser
 from pathlib import Path
+import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.utils.validation import check_is_fitted
 
 DATASET_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "modeling_dataset.parquet"
@@ -54,9 +57,12 @@ class FinancialRatioClipper(TransformerMixin, BaseEstimator):
 
 
 def build_logistic_preprocessor(*, clip_ratios: bool = False) -> Pipeline:
-    """Build preprocessing with median imputation."""
-    imputer = SimpleImputer(strategy="median", keep_empty_features=True).set_output(transform="pandas")
-    return Pipeline([("clip_ratios", FinancialRatioClipper() if clip_ratios else "passthrough"), ("impute", imputer)])
+    """Impute and scale numeric predictors."""
+    scaled_columns = [column for column in PREDICTOR_COLUMNS if column != "reporting_quarter"]
+    numeric_pipeline = Pipeline([("impute", SimpleImputer(strategy="median", keep_empty_features=True)), ("scale", StandardScaler())])
+    columns = ColumnTransformer([("numeric", numeric_pipeline, scaled_columns), ("quarter", "passthrough", ["reporting_quarter"])],
+                                 verbose_feature_names_out=False).set_output(transform="pandas")
+    return Pipeline([("clip_ratios", FinancialRatioClipper() if clip_ratios else "passthrough"), ("columns", columns)])
 
 
 def load_modeling_dataset(path: Path = DATASET_PATH) -> pd.DataFrame:
@@ -174,16 +180,15 @@ def main() -> None:
     print(diagnostics.to_string(na_rep="-", formatters={"Missing (%)": "{:.2f}".format}, float_format="{:.6g}".format))
 
     preprocessor = build_logistic_preprocessor(clip_ratios=False).fit(X_train)
-    print("\nMedian imputation")
-    print(f"{'Split':<12} {'Missing before':>14} {'Missing after':>14} {'Observations':>12} {'Predictors':>10}")
+    print("\nPreprocessing verification")
     for label in ("Train", "Validation"):
         X, _ = splits[label]
-        imputed = preprocessor.transform(X)
-        if imputed.shape != X.shape:
-            raise ValueError(f"{label} shape changed from {X.shape} to {imputed.shape} during imputation.")
-        missing_before = X.isna().sum().sum()
-        missing_after = imputed.isna().sum().sum()
-        print(f"{label:<12} {missing_before:>14,} {missing_after:>14,} {len(imputed):>12,} {imputed.shape[1]:>10}")
+        transformed = preprocessor.transform(X)
+        if transformed.shape != (len(X), len(PREDICTOR_COLUMNS)):
+            raise ValueError(f"{label} shape changed from {X.shape} to {transformed.shape} during preprocessing.")
+        if not np.isfinite(transformed.to_numpy()).all():
+            raise ValueError(f"{label} contains missing or infinite values after preprocessing.")
+        print(f"{label:<12} {len(transformed):,} observations, {transformed.shape[1]} predictors, all values finite")
 
 if __name__ == "__main__":
     main()
