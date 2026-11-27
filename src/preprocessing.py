@@ -1,6 +1,5 @@
 """Load modeling data, prepare chronological splits, and preprocess predictors with optional clipping, median imputation, and scaling."""
 
-from argparse import ArgumentParser
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -97,89 +96,10 @@ def split_modeling_dataset(dataset: pd.DataFrame) -> dict[str, tuple[pd.DataFram
     return splits
 
 
-def summarize_training_predictors(X_train: pd.DataFrame) -> pd.DataFrame:
-    """Report missingness, infinities, and finite ranges for training predictors."""
-    rows = []
-    for predictor, values in X_train.items():
-        numeric_values = values
-        if pd.api.types.infer_dtype(values, skipna=True) == "decimal":
-            numeric_values = pd.to_numeric(values)
-        positive_infinity = numeric_values.eq(float("inf"))
-        negative_infinity = numeric_values.eq(float("-inf"))
-        row = {"Predictor": predictor, "Dtype": str(values.dtype), "Missing (%)": 100 * values.isna().mean(),
-               "+Inf": positive_infinity.sum(), "-Inf": negative_infinity.sum(), "Min": float("nan"),
-               "Median": float("nan"), "Max": float("nan"), "Extreme range": ""}
-        if pd.api.types.is_numeric_dtype(numeric_values):
-            finite = numeric_values[numeric_values.notna() & ~positive_infinity & ~negative_infinity]
-            if not finite.empty:
-                minimum, maximum = finite.min(), finite.max()
-                quartiles = finite.quantile([0.25, 0.75])
-                iqr = quartiles.loc[0.75] - quartiles.loc[0.25]
-                row.update({"Min": minimum, "Median": finite.median(), "Max": maximum})
-                if maximum - minimum > 100 * iqr:
-                    row["Extreme range"] = "Yes"
-        rows.append(row)
-    return pd.DataFrame(rows).set_index("Predictor")
-
-
-def check_extreme_training_ratios(training: pd.DataFrame) -> None:
-    """Show the five largest absolute values and their calculation inputs."""
-    ratio_inputs = {"asset_growth_rate": ["NET_ASSETS"], 
-                    "current_outflow_rate": 
-                    ["net_outflow", "quarterly_redemptions", "quarterly_sales", 
-                     "quarterly_reinvestments"]}
-    denominator = "previous_net_assets"
-    for ratio, inputs in ratio_inputs.items():
-        values = training[ratio]
-        finite = values[values.abs().lt(float("inf"))]
-        extreme_rows = finite.abs().nlargest(5).index
-        previous_assets = pd.to_numeric(training.loc[finite.index, denominator])
-        bottom_percentile = previous_assets.quantile(0.01)
-        median = previous_assets.median()
-        rows = training.loc[extreme_rows, ["SERIES_ID", "REPORT_DATE", ratio, denominator, *inputs]]
-        extreme_denominators = previous_assets.loc[extreme_rows]
-        small_count = extreme_denominators.le(bottom_percentile).sum()
-        print(f"\n{ratio} | Top {len(rows)} by absolute value")
-        print(rows.to_string(index=False, float_format="{:.6g}".format))
-        print(f"Previous net assets among training rows with a finite ratio "
-              f"(1st percentile ${bottom_percentile:,.2f}, median ${median:,.2f}).")
-        print(f"{small_count} of {len(rows)} extreme rows are at or below the 1st percentile.")
-
-
 def main() -> None:
-    parser = ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--extreme-ratios", action="store_true", help="Check the inputs to extreme training ratios.")
-    mode.add_argument("--clip-ratios", action="store_true", help="Demonstrate optional financial ratio clipping.")
-    args = parser.parse_args()
     dataset = load_modeling_dataset()
     splits = split_modeling_dataset(dataset)
-    if args.extreme_ratios:
-        X_train, _ = splits["Train"]
-        check_extreme_training_ratios(dataset.loc[X_train.index])
-        return
-
-    if args.clip_ratios:
-        X_train, _ = splits["Train"]
-        clipper = FinancialRatioClipper().fit(X_train)
-        for label, (X, _) in splits.items():
-            clipped = clipper.transform(X)
-            if label in ("Train", "Validation"):
-                columns = list(FINANCIAL_RATIO_COLUMNS)
-                changed = X[columns].notna() & X[columns].ne(clipped[columns])
-                print(f"{label}: {changed.sum().sum():,} values clipped")
-        return
-
-    print(f"{'Split':<12} {'Observations':>12} {'Predictors':>10} {'Positive targets':>16}")
-    for label, (X, y) in splits.items():
-        display_label = "Training" if label == "Train" else label
-        print(f"{display_label:<12} {len(y):>12} {X.shape[1]:>10} {y.eq(1).sum():>16,}")
-
     X_train, _ = splits["Train"]
-    diagnostics = summarize_training_predictors(X_train)
-    print("\nTraining predictor diagnostics")
-    print(diagnostics.to_string(na_rep="-", formatters={"Missing (%)": "{:.2f}".format}, float_format="{:.6g}".format))
-
     preprocessor = build_logistic_preprocessor(clip_ratios=False).fit(X_train)
     X_validation, _ = splits["Validation"]
     train_transformed = preprocessor.transform(X_train)
