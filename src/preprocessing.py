@@ -1,9 +1,11 @@
-"""Load the modeling dataset and prepare predictors and targets by saved split."""
+"""Load modeling data, prepare chronological splits, and preprocess numeric predictors with median imputation and optional ratio clipping."""
 
 from argparse import ArgumentParser
 from pathlib import Path
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
 from sklearn.utils.validation import check_is_fitted
 
 DATASET_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "modeling_dataset.parquet"
@@ -49,6 +51,12 @@ class FinancialRatioClipper(TransformerMixin, BaseEstimator):
         columns = list(FINANCIAL_RATIO_COLUMNS)
         clipped[columns] = X[columns].clip(lower=self.lower_bounds_, upper=self.upper_bounds_, axis="columns")
         return clipped
+
+
+def build_logistic_preprocessor(*, clip_ratios: bool = False) -> Pipeline:
+    """Build preprocessing with median imputation."""
+    imputer = SimpleImputer(strategy="median", keep_empty_features=True).set_output(transform="pandas")
+    return Pipeline([("clip_ratios", FinancialRatioClipper() if clip_ratios else "passthrough"), ("impute", imputer)])
 
 
 def load_modeling_dataset(path: Path = DATASET_PATH) -> pd.DataFrame:
@@ -164,6 +172,18 @@ def main() -> None:
     diagnostics = summarize_training_predictors(X_train)
     print("\nTraining predictor diagnostics")
     print(diagnostics.to_string(na_rep="-", formatters={"Missing (%)": "{:.2f}".format}, float_format="{:.6g}".format))
+
+    preprocessor = build_logistic_preprocessor(clip_ratios=False).fit(X_train)
+    print("\nMedian imputation")
+    print(f"{'Split':<12} {'Missing before':>14} {'Missing after':>14} {'Observations':>12} {'Predictors':>10}")
+    for label in ("Train", "Validation"):
+        X, _ = splits[label]
+        imputed = preprocessor.transform(X)
+        if imputed.shape != X.shape:
+            raise ValueError(f"{label} shape changed from {X.shape} to {imputed.shape} during imputation.")
+        missing_before = X.isna().sum().sum()
+        missing_after = imputed.isna().sum().sum()
+        print(f"{label:<12} {missing_before:>14,} {missing_after:>14,} {len(imputed):>12,} {imputed.shape[1]:>10}")
 
 if __name__ == "__main__":
     main()
