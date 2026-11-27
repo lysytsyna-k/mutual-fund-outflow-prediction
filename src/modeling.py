@@ -3,6 +3,8 @@
 from argparse import ArgumentParser
 from pathlib import Path
 import pandas as pd
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.utils.validation import check_is_fitted
 
 DATASET_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "modeling_dataset.parquet"
 TARGET_COLUMN = "large_outflow_next_quarter"
@@ -17,6 +19,42 @@ PREDICTOR_COLUMNS = ("NET_ASSETS", "log_net_assets", "asset_growth_rate", "quart
                      "mean_outflow_rate_3q", "outflow_rate_volatility_3q", "outflow_rate_change",
                      "redemption_rate_change", "sales_rate_change", "observed_outflow_streak",
                      "reporting_quarter", "available_report_count")
+
+FINANCIAL_RATIO_COLUMNS = (
+    "asset_growth_rate", "current_sales_rate", "current_redemption_rate",
+    "current_reinvestment_rate", "current_outflow_rate", "prior_outflow_rate",
+    "mean_outflow_rate_2q", "mean_outflow_rate_3q", "outflow_rate_volatility_3q",
+    "outflow_rate_change", "redemption_rate_change", "sales_rate_change",
+)
+
+
+class FinancialRatioClipper(TransformerMixin, BaseEstimator):
+    """Clip financial ratios to quantiles learned from training predictors."""
+
+    def __init__(self, lower_quantile=0.005, upper_quantile=0.995):
+        self.lower_quantile = lower_quantile
+        self.upper_quantile = upper_quantile
+
+    def fit(self, X: pd.DataFrame, y=None):
+        if not 0 <= self.lower_quantile < self.upper_quantile <= 1:
+            raise ValueError("Quantiles must satisfy 0 <= lower_quantile < upper_quantile <= 1.")
+
+        ratios = X.loc[:, list(FINANCIAL_RATIO_COLUMNS)].replace(
+            [float("-inf"), float("inf")], float("nan")
+        )
+        bounds = ratios.quantile([self.lower_quantile, self.upper_quantile])
+        self.lower_bounds_ = bounds.iloc[0]
+        self.upper_bounds_ = bounds.iloc[1]
+        return self
+
+    def transform(self, X: pd.DataFrame) -> pd.DataFrame:
+        check_is_fitted(self, ["lower_bounds_", "upper_bounds_"])
+        clipped = X.copy()
+        columns = list(FINANCIAL_RATIO_COLUMNS)
+        clipped[columns] = X[columns].clip(
+            lower=self.lower_bounds_, upper=self.upper_bounds_, axis="columns"
+        )
+        return clipped
 
 
 def load_modeling_dataset(path: Path = DATASET_PATH) -> pd.DataFrame:
@@ -99,13 +137,26 @@ def check_extreme_training_ratios(training: pd.DataFrame) -> None:
 
 def main() -> None:
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--extreme-ratios", action="store_true", help="Check the inputs to extreme training ratios.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--extreme-ratios", action="store_true", help="Check the inputs to extreme training ratios.")
+    mode.add_argument("--clip-ratios", action="store_true", help="Demonstrate optional financial ratio clipping.")
     args = parser.parse_args()
     dataset = load_modeling_dataset()
     splits = split_modeling_dataset(dataset)
     if args.extreme_ratios:
         X_train, _ = splits["Train"]
         check_extreme_training_ratios(dataset.loc[X_train.index])
+        return
+
+    if args.clip_ratios:
+        X_train, _ = splits["Train"]
+        clipper = FinancialRatioClipper().fit(X_train)
+        for label, (X, _) in splits.items():
+            clipped = clipper.transform(X)
+            if label in ("Train", "Validation"):
+                columns = list(FINANCIAL_RATIO_COLUMNS)
+                changed = X[columns].notna() & X[columns].ne(clipped[columns])
+                print(f"{label}: {changed.sum().sum():,} values clipped")
         return
 
     print(f"{'Split':<12} {'Observations':>12} {'Predictors':>10} {'Positive targets':>16}")
