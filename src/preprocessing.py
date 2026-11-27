@@ -8,7 +8,7 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.utils.validation import check_is_fitted
 
 DATASET_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "modeling_dataset.parquet"
@@ -57,10 +57,11 @@ class FinancialRatioClipper(TransformerMixin, BaseEstimator):
 
 
 def build_logistic_preprocessor(*, clip_ratios: bool = False) -> Pipeline:
-    """Impute and scale numeric predictors."""
+    """Impute and scale numeric predictors and encode reporting quarter."""
     scaled_columns = [column for column in PREDICTOR_COLUMNS if column != "reporting_quarter"]
     numeric_pipeline = Pipeline([("impute", SimpleImputer(strategy="median", keep_empty_features=True)), ("scale", StandardScaler())])
-    columns = ColumnTransformer([("numeric", numeric_pipeline, scaled_columns), ("quarter", "passthrough", ["reporting_quarter"])],
+    quarter_encoder = OneHotEncoder(handle_unknown="ignore", drop="first", sparse_output=False)
+    columns = ColumnTransformer([("numeric", numeric_pipeline, scaled_columns), ("quarter", quarter_encoder, ["reporting_quarter"])],
                                  verbose_feature_names_out=False).set_output(transform="pandas")
     return Pipeline([("clip_ratios", FinancialRatioClipper() if clip_ratios else "passthrough"), ("columns", columns)])
 
@@ -172,7 +173,7 @@ def main() -> None:
     print(f"{'Split':<12} {'Observations':>12} {'Predictors':>10} {'Positive targets':>16}")
     for label, (X, y) in splits.items():
         display_label = "Training" if label == "Train" else label
-        print(f"{display_label:<12} {len(y):>12,} {X.shape[1]:>10} {y.eq(1).sum():>16,}")
+        print(f"{display_label:<12} {len(y):>12} {X.shape[1]:>10} {y.eq(1).sum():>16,}")
 
     X_train, _ = splits["Train"]
     diagnostics = summarize_training_predictors(X_train)
@@ -180,15 +181,19 @@ def main() -> None:
     print(diagnostics.to_string(na_rep="-", formatters={"Missing (%)": "{:.2f}".format}, float_format="{:.6g}".format))
 
     preprocessor = build_logistic_preprocessor(clip_ratios=False).fit(X_train)
+    X_validation, _ = splits["Validation"]
+    train_transformed = preprocessor.transform(X_train)
+    validation_transformed = preprocessor.transform(X_validation)
+    if not train_transformed.columns.equals(validation_transformed.columns):
+        raise ValueError("Training and validation have different transformed columns.")
+
     print("\nPreprocessing verification")
-    for label in ("Train", "Validation"):
-        X, _ = splits[label]
-        transformed = preprocessor.transform(X)
-        if transformed.shape != (len(X), len(PREDICTOR_COLUMNS)):
-            raise ValueError(f"{label} shape changed from {X.shape} to {transformed.shape} during preprocessing.")
+    for label, X, transformed in (("Train", X_train, train_transformed), ("Validation", X_validation, validation_transformed)):
+        if not transformed.index.equals(X.index):
+            raise ValueError(f"{label} observations changed during preprocessing.")
         if not np.isfinite(transformed.to_numpy()).all():
             raise ValueError(f"{label} contains missing or infinite values after preprocessing.")
-        print(f"{label:<12} {len(transformed):,} observations, {transformed.shape[1]} predictors, all values finite")
+        print(f"{label:<12} {len(transformed):} observations, {transformed.shape[1]} features, all values finite")
 
 if __name__ == "__main__":
     main()
