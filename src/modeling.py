@@ -20,12 +20,10 @@ PREDICTOR_COLUMNS = ("NET_ASSETS", "log_net_assets", "asset_growth_rate", "quart
                      "redemption_rate_change", "sales_rate_change", "observed_outflow_streak",
                      "reporting_quarter", "available_report_count")
 
-FINANCIAL_RATIO_COLUMNS = (
-    "asset_growth_rate", "current_sales_rate", "current_redemption_rate",
-    "current_reinvestment_rate", "current_outflow_rate", "prior_outflow_rate",
-    "mean_outflow_rate_2q", "mean_outflow_rate_3q", "outflow_rate_volatility_3q",
-    "outflow_rate_change", "redemption_rate_change", "sales_rate_change",
-)
+FINANCIAL_RATIO_COLUMNS = ("asset_growth_rate", "current_sales_rate", "current_redemption_rate",
+                           "current_reinvestment_rate", "current_outflow_rate", "prior_outflow_rate",
+                           "mean_outflow_rate_2q", "mean_outflow_rate_3q", "outflow_rate_volatility_3q",
+                           "outflow_rate_change", "redemption_rate_change", "sales_rate_change")
 
 
 class FinancialRatioClipper(TransformerMixin, BaseEstimator):
@@ -39,9 +37,7 @@ class FinancialRatioClipper(TransformerMixin, BaseEstimator):
         if not 0 <= self.lower_quantile < self.upper_quantile <= 1:
             raise ValueError("Quantiles must satisfy 0 <= lower_quantile < upper_quantile <= 1.")
 
-        ratios = X.loc[:, list(FINANCIAL_RATIO_COLUMNS)].replace(
-            [float("-inf"), float("inf")], float("nan")
-        )
+        ratios = X.loc[:, list(FINANCIAL_RATIO_COLUMNS)].replace([float("-inf"), float("inf")], float("nan"))
         bounds = ratios.quantile([self.lower_quantile, self.upper_quantile])
         self.lower_bounds_ = bounds.iloc[0]
         self.upper_bounds_ = bounds.iloc[1]
@@ -51,9 +47,7 @@ class FinancialRatioClipper(TransformerMixin, BaseEstimator):
         check_is_fitted(self, ["lower_bounds_", "upper_bounds_"])
         clipped = X.copy()
         columns = list(FINANCIAL_RATIO_COLUMNS)
-        clipped[columns] = X[columns].clip(
-            lower=self.lower_bounds_, upper=self.upper_bounds_, axis="columns"
-        )
+        clipped[columns] = X[columns].clip(lower=self.lower_bounds_, upper=self.upper_bounds_, axis="columns")
         return clipped
 
 
@@ -63,7 +57,7 @@ def load_modeling_dataset(path: Path = DATASET_PATH) -> pd.DataFrame:
 
 
 def split_modeling_dataset(dataset: pd.DataFrame) -> dict[str, tuple[pd.DataFrame, pd.Series]]:
-    """Return an (X, y) pair for each saved split label."""
+    """Return numeric predictors and targets for each saved split label."""
     required_columns = {*PREDICTOR_COLUMNS, TARGET_COLUMN, SPLIT_COLUMN}
     missing_columns = required_columns.difference(dataset.columns)
     if missing_columns:
@@ -77,10 +71,12 @@ def split_modeling_dataset(dataset: pd.DataFrame) -> dict[str, tuple[pd.DataFram
     if set(saved_counts) != set(SPLIT_LABELS):
         raise ValueError(f"Expected split labels {SPLIT_LABELS}; found {saved_counts}.")
 
+    predictors = dataset[list(PREDICTOR_COLUMNS)].apply(pd.to_numeric, errors="raise")
+
     splits = {}
     for label in SPLIT_LABELS:
         rows = assignments.eq(label)
-        X = dataset.loc[rows, list(PREDICTOR_COLUMNS)]
+        X = predictors.loc[rows]
         y = dataset.loc[rows, TARGET_COLUMN]
         splits[label] = (X, y)
     return splits
