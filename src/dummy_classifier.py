@@ -18,6 +18,14 @@ def main() -> None:
     positive_probability = classifier.class_prior_[classifier.classes_ == 1].sum()
     print(f"Learned positive-class probability: {positive_probability:.2%}")
 
+    validation_prob = classifier.predict_proba(X_validation)
+    positive_prob = validation_prob[:, classifier.classes_ == 1].sum(axis=1)
+    validation_pred = classifier.predict(X_validation)
+
+    print(f"First 5 positive-class probabilities: {positive_prob[:5]}")
+    print(f"First 5 binary predictions: {validation_pred[:5]}")
+    print(f"Predicted as positive: {(validation_pred == 1).sum()}")
+
 
 if __name__ == "__main__":
     main()
