@@ -12,7 +12,8 @@ __pycache__/
 
 # Downloaded and processed financial data
 data/raw/
-data/processed/
+/data/processed/*
+!/data/processed/modeling_dataset.parquet
 
 # Hugging Face cache
 .cache/
