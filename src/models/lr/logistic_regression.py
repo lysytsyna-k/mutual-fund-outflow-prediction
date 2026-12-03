@@ -5,9 +5,9 @@ import pandas as pd
 from sklearn.base import clone
 from sklearn.metrics import f1_score, precision_recall_curve, precision_score, recall_score
 from sklearn.pipeline import Pipeline
-from logistic_regression_common import (build_pipeline, build_regularized_model, fit_predict_probabilities, ranking_metrics)
-from preprocessing import DATASET_PATH, PREDICTOR_COLUMNS, SPLIT_COLUMN, TARGET_COLUMN
-from tune_logistic_regression import load_best_configuration, load_training_data
+from .logistic_regression_common import (build_pipeline, build_regularized_model, fit_predict_probabilities, ranking_metrics)
+from src.preprocessing import DATASET_PATH, PREDICTOR_COLUMNS, SPLIT_COLUMN, TARGET_COLUMN
+from .tune_logistic_regression import load_best_configuration, load_training_data
 
 
 def select_f1_threshold(labels: pd.Series, probabilities: np.ndarray) -> float:

@@ -9,13 +9,13 @@ import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import pandas as pd
-from logistic_regression_common import build_regularized_model, fit_predict_probabilities, ranking_metrics
-from preprocessing import DATASET_PATH, PREDICTOR_COLUMNS, SPLIT_COLUMN, build_logistic_preprocessor
+from .logistic_regression_common import build_regularized_model, fit_predict_probabilities, ranking_metrics
+from src.preprocessing import DATASET_PATH, PREDICTOR_COLUMNS, SPLIT_COLUMN, build_logistic_preprocessor
 
 
 C_VALUES = (0.1, 1.0, 10.0, 100.0)
 FOLD_COUNT = 4
-RESULTS_PATH = Path(__file__).resolve().parents[1] / "results" / "logistic_regression_cv.csv"
+RESULTS_PATH = Path(__file__).resolve().parents[3] / "results" / "logistic_regression_cv.csv"
 CHECKPOINT_VERSION = 2
 OUTCOME_COLUMN = "next_net_outflow_rate"
 OUTFLOW_QUANTILE = 0.90
@@ -154,7 +154,7 @@ def load_best_configuration(data: pd.DataFrame) -> tuple[pd.Series, list]:
     folds, planned, run_id = prepare_search(data)
     completed = read_checkpoint(RESULTS_PATH, run_id, planned)
     if len(completed) != len(planned):
-        raise ValueError("Tuning results are incomplete. Run python src/tune_logistic_regression.py first.")
+        raise ValueError("Tuning results are incomplete. Run python -m src.models.lr.tune_logistic_regression first.")
     return rank_configurations(completed, len(folds)).iloc[0], folds
 
 

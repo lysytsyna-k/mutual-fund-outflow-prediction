@@ -25,7 +25,10 @@ The prepared dataset is included at `data/processed/modeling_dataset.parquet`. A
 ```text
 python src/preprocessing.py
 python src/dummy_classifier.py
+python -m src.models.lr.logistic_regression
 ```
+
+Logistic Regression uses the included `results/logistic_regression_cv.csv`. To rerun tuning, use `python -m src.models.lr.tune_logistic_regression`.
 
 ## Full workflow
 

@@ -7,7 +7,7 @@ from sklearn.exceptions import ConvergenceWarning
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.pipeline import Pipeline
-from preprocessing import build_logistic_preprocessor
+from src.preprocessing import build_logistic_preprocessor
 
 
 MAX_ITER = 1000
