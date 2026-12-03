@@ -1,116 +1,39 @@
-
 # Mutual Fund Outflow Prediction
-
 **CS6220 Data Mining | Northeastern University**
 
-## Project Overview
+We use fund characteristics and past investor flows to predict large net outflows for U.S. mutual funds next quarter. The cutoff is the 90th percentile of next-quarter outflow rates in the training data.
 
-This project investigates whether historical mutual fund characteristics and investor flows can help predict unusually large net investor outflows in the following quarter. Large withdrawals can create liquidity challenges for mutual funds and affect portfolio management decisions. Our goal is to explore whether publicly available financial data can help identify funds at higher risk of experiencing these events. We approach this as a **binary classification problem**, predicting whether a fund will experience an unusually large net outflow in a subsequent quarter.
+- N-PORT provides fund and flow data for 2023–2025. [SEC N-PORT](https://www.sec.gov/data-research/sec-markets-data/form-n-port-data-sets) · [Hugging Face mirror](https://huggingface.co/datasets/trader298/sec-nport)
+- N-CEN provides fund classifications used to identify potential traditional mutual funds and exclude ETFs. [SEC N-CEN](https://www.sec.gov/data-research/sec-markets-data/form-n-cen-data-sets)
 
-## Dataset
-We use SEC Form N-PORT data from 2023–2025, downloaded from a public Hugging Face mirror.
+## Setup
 
-**Sources:**
-- [SEC Form N-PORT](https://www.sec.gov/data-research/sec-markets-data/form-n-port-data-sets)
-- [Hugging Face dataset](https://huggingface.co/datasets/trader298/sec-nport)
+Use Python 3.14 and run commands from the repository root.
 
-The two main tables are:
-
-- `FUND_REPORTED_INFO`: Fund assets, investor sales, redemptions, and reinvestments.
-- `SUBMISSION`: Filing dates, reporting periods, and submission information.
-
-The tables are joined using `ACCESSION_NUMBER`.
-
-### Initial Data Summary
-The downloaded files contain:
-
-| Table | Records | Columns |
-|---|---:|---:|
-| FUND_REPORTED_INFO | 156,083 | 49 |
-| SUBMISSION | 156,083 | 9 |
-
-The column counts include year and quarter partition fields.
-These are filing records, not distinct mutual funds. The final dataset will be filtered to identify eligible mutual funds, exclude ETFs, and handle amended or duplicate reporting periods.
-
-See [data/README.md](data/README.md) for more information.
-
-## Proposed Methodology
-
-### 1. Data Preparation
-
-- Explore and clean the SEC data.
-- Join the relevant tables.
-- Identify individual funds across reporting periods.
-- Check missing values, duplicate records, and filing dates.
-
-### 2. Feature Engineering
-
-We plan to investigate features such as:
-
-- Fund size and asset growth
-- Historical net investor flows
-- Redemption rates
-- Changes in investor flows over time
-
-### 3. Prediction
-We will define unusually large net outflows relative to fund size, using a threshold determined from the training data.
-
-We plan to compare:
-- Logistic Regression
-- Random Forest
-- XGBoost
-- A simple historical-outflow baseline
-
-### 4. Evaluation
-We will use chronological training, validation, and test sets to avoid using future information.
-
-Evaluation will include:
-
-- Precision, recall, F1-score, and PR-AUC
-- Overfitting and underfitting analysis
-- Performance comparisons across fund groups
-- Examination of incorrect predictions
-
-### 5. Visualization
-We will create charts to explain model performance and important patterns. If time permits, we may also develop a Power BI dashboard.
-
-## Repository Structure
-
-```text
-data/        Downloaded data and documentation
-notebooks/   Exploratory analysis
-src/         Python scripts
-proposal/    Typst proposal and references
-reports/     Final project reports
+```powershell
+python -m venv .venv
+$env:Path = "$PWD\.venv\Scripts;$env:Path"
+python -m pip install marimo==0.25.2 duckdb numpy pandas pyarrow scikit-learn==1.9.1 huggingface-hub==0.36.0
 ```
 
-Raw and processed datasets are excluded from Git to avoid uploading large files.
+On macOS or Linux, use `python3.14 -m venv .venv` and `source .venv/bin/activate` for the first two lines.
 
-## Current Progress
+## Quick start
 
-- [x] Research question selected
-- [x] Initial SEC N-PORT data downloaded
-- [x] Data availability and basic quality inspected
-- [x] Project proposal prepared
-- [x] Complete exploratory data analysis
-- [x] Identify eligible funds and prepare the modeling data
-- [x] Engineer predictive features
-- [ ] Train and tune models
-- [ ] Evaluate and interpret results
-- [ ] Prepare final report and presentation
+The prepared dataset is included at `data/processed/modeling_dataset.parquet`. After setup, run:
 
-## Project Proposal
+```text
+python src/preprocessing.py
+python src/dummy_classifier.py
+```
 
-The proposal source is available at:
+## Full workflow
 
-[proposal/mutual_fund_outflow_proposal.typ](proposal/mutual_fund_outflow_proposal.typ)
+1. Download N-PORT with `python src/download_hf_sec_nport.py`.
+2. Run `python -m marimo edit notebooks/02_data_preparation.py` and execute all cells to export the candidate filings.
+3. Run `python -m marimo edit notebooks/03_feature_engineering.py` and execute all cells to generate `data/processed/modeling_dataset.parquet`.
+4. Run the Quick start commands.
 
-## Team
+**Team** — Kateryna Lysytsyna, Maximillian Kildon, and Jenny Morgan
 
-- Kateryna Lysytsyna
-- Maximillian Kildon
-- Jenny Morgan
-
-## License
-
-This project is licensed under the MIT License.
+**License** — [MIT License](LICENSE)
