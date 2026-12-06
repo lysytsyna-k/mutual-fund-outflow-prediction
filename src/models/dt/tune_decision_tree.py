@@ -2,13 +2,11 @@
 
 from itertools import product
 from pathlib import Path
-
 import pandas as pd
 from sklearn.tree import DecisionTreeClassifier
-
 from src.preprocessing import PREDICTOR_COLUMNS, build_logistic_preprocessor
-from ..lr.logistic_regression_common import RANDOM_STATE, fit_predict_probabilities, ranking_metrics
-from ..lr.tune_logistic_regression import chronological_folds, load_training_data
+from src.models.lr.logistic_regression_common import RANDOM_STATE, fit_predict_probabilities, ranking_metrics
+from src.models.lr.tune_logistic_regression import chronological_folds, load_training_data
 
 
 MAX_DEPTH_VALUES = (3, 5, 8, 12)
