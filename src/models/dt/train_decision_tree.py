@@ -44,7 +44,7 @@ def main() -> None:
         class_weight = None
     model = DecisionTreeClassifier(max_depth=max_depth, min_samples_leaf=min_samples_leaf,
                                    class_weight=class_weight, random_state=RANDOM_STATE)
-    pipeline = Pipeline([("preprocessing", build_logistic_preprocessor()), ("decision_tree", model)])
+    pipeline = Pipeline([("preprocessing", build_logistic_preprocessor(clip_ratios=False)), ("decision_tree", model)])
     threshold = select_training_threshold(pipeline, training_data, folds)
     X_train, y_train, X_validation, y_validation = load_evaluation_splits()
     probabilities = fit_predict_probabilities(pipeline, X_train, y_train, X_validation)
