@@ -1,4 +1,5 @@
-"""Tune random forests in two stages with training-only cross-validation."""
+"""Tune random forests in two stages with training-only cross-validation.
+Use `py -m src.models.rf.tune_random_forest` to run tuning."""
 
 from itertools import product
 from pathlib import Path
@@ -11,10 +12,10 @@ from src.preprocessing import PREDICTOR_COLUMNS, build_preprocessor
 
 MAX_DEPTH_VALUES = (8, 12, 20, None)
 MIN_SAMPLES_LEAF_VALUES = (10, 50, 100)
-MAX_FEATURES_VALUES = ("sqrt", 0.5)
+MAX_FEATURES_VALUES = ("sqrt", 0.5, 0.7)
 CLASS_WEIGHTS = (None, "balanced")
 STAGE_ONE_TREES = 100
-STAGE_ONE_COUNT = 20
+STAGE_ONE_COUNT = 30
 STAGE_TWO_TREES = (200, 300)
 STAGE_TWO_COUNT = 3
 CONFIG_FIELDS = ("n_estimators", "max_depth", "min_samples_leaf", "max_features", "class_weight")
