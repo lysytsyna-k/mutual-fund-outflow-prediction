@@ -1,4 +1,5 @@
-"""Tune decision trees with training-only cross-validation."""
+"""Tune decision trees with training-only cross-validation.
+Use `py -m src.models.dt.tune_decision_tree` to run tuning."""
 
 from itertools import product
 from pathlib import Path
@@ -9,8 +10,8 @@ from src.models.lr.logistic_regression_common import RANDOM_STATE, fit_predict_p
 from src.models.lr.tune_logistic_regression import chronological_folds, load_training_data
 
 
-MAX_DEPTH_VALUES = (3, 5, 8, 12)
-MIN_SAMPLES_LEAF_VALUES = (25, 50, 100)
+MAX_DEPTH_VALUES = (3, 5, 8, 12, 15)
+MIN_SAMPLES_LEAF_VALUES = (25, 50, 100, 200)
 CLASS_WEIGHTS = (None, "balanced")
 CONFIG_FIELDS = ("max_depth", "min_samples_leaf", "class_weight")
 RESULTS_PATH = Path(__file__).resolve().parents[3] / "results" / "decision_tree_cv.csv"
