@@ -5,9 +5,8 @@ from itertools import product
 from pathlib import Path
 import pandas as pd
 from sklearn.tree import DecisionTreeClassifier
-from src.preprocessing import PREDICTOR_COLUMNS, build_logistic_preprocessor
-from src.models.lr.logistic_regression_common import RANDOM_STATE, fit_predict_probabilities, ranking_metrics
-from src.models.lr.tune_logistic_regression import chronological_folds, load_training_data
+from src.models.common import RANDOM_STATE, chronological_folds, fit_predict_probabilities, load_training_data, ranking_metrics
+from src.preprocessing import PREDICTOR_COLUMNS, build_preprocessor
 
 
 MAX_DEPTH_VALUES = (3, 5, 8, 12, 15)
@@ -15,6 +14,31 @@ MIN_SAMPLES_LEAF_VALUES = (25, 50, 100, 200)
 CLASS_WEIGHTS = (None, "balanced")
 CONFIG_FIELDS = ("max_depth", "min_samples_leaf", "class_weight")
 RESULTS_PATH = Path(__file__).resolve().parents[3] / "results" / "decision_tree_cv.csv"
+
+
+def build_decision_tree(max_depth: int, min_samples_leaf: int, class_weight: str | None = None) -> DecisionTreeClassifier:
+    """Build a decision tree classifier."""
+    return DecisionTreeClassifier(max_depth=max_depth, min_samples_leaf=min_samples_leaf,
+                                  class_weight=class_weight, random_state=RANDOM_STATE)
+
+
+def load_best_configuration(data: pd.DataFrame) -> tuple[pd.Series, list]:
+    """Return the highest-AP configuration scored on every training fold."""
+    if not RESULTS_PATH.exists():
+        raise FileNotFoundError("Run python -m src.models.dt.tune_decision_tree first.")
+    folds = chronological_folds(data)
+    fold_names = [fold[0] for fold in folds]
+    scores = pd.read_csv(RESULTS_PATH, keep_default_na=False)
+    scores = scores.loc[scores["fold"].isin(fold_names)].copy()
+    scores["average_precision"] = pd.to_numeric(scores["average_precision"], errors="coerce")
+    scores = scores.loc[scores["average_precision"].between(0, 1)]
+    configurations = scores.groupby(list(CONFIG_FIELDS), as_index=False)
+    results = configurations.agg(folds=("fold", "nunique"), rows=("fold", "size"),
+                                 mean_ap=("average_precision", "mean"))
+    complete_results = results.loc[(results["folds"] == len(folds)) & (results["rows"] == len(folds))]
+    if complete_results.empty:
+        raise ValueError("No configuration has scores for all training folds. Run tuning again.")
+    return complete_results.sort_values("mean_ap", ascending=False, kind="stable").iloc[0], folds
 
 
 def run_tuning() -> None:
@@ -29,13 +53,12 @@ def run_tuning() -> None:
     print(f"{len(grid)} configurations across {len(folds)} folds ({fold_names})")
     for fold, training_rows, validation_rows, y_train, y_validation in folds:
         print(f"{fold}: {len(grid)} fits", flush=True)
-        preprocessor = build_logistic_preprocessor()
+        preprocessor = build_preprocessor(clip_ratios=False)
         X_train = preprocessor.fit_transform(predictors.loc[training_rows])
         X_validation = preprocessor.transform(predictors.loc[validation_rows])
 
         for max_depth, min_samples_leaf, class_weight in grid:
-            model = DecisionTreeClassifier(max_depth=max_depth, min_samples_leaf=min_samples_leaf,
-                                           class_weight=class_weight, random_state=RANDOM_STATE)
+            model = build_decision_tree(max_depth, min_samples_leaf, class_weight)
             probabilities = fit_predict_probabilities(model, X_train, y_train, X_validation)
             scores = ranking_metrics(y_validation, probabilities)
             rows.append({"fold": fold, "max_depth": max_depth, "min_samples_leaf": min_samples_leaf,

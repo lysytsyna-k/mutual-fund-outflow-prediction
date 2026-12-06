@@ -5,48 +5,21 @@ import csv
 import hashlib
 from itertools import product
 import json
-import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import pandas as pd
-from .logistic_regression_common import build_regularized_model, fit_predict_probabilities, ranking_metrics
-from src.preprocessing import DATASET_PATH, PREDICTOR_COLUMNS, SPLIT_COLUMN, build_logistic_preprocessor
+from src.models.common import OUTFLOW_QUANTILE, chronological_folds, fit_predict_probabilities, load_training_data, ranking_metrics
+from src.models.lr.logistic_regression_common import build_regularized_model
+from src.preprocessing import PREDICTOR_COLUMNS, build_preprocessor
 
 
 C_VALUES = (0.1, 1.0, 10.0, 100.0)
-FOLD_COUNT = 4
 RESULTS_PATH = Path(__file__).resolve().parents[3] / "results" / "logistic_regression_cv.csv"
 CHECKPOINT_VERSION = 2
-OUTCOME_COLUMN = "next_net_outflow_rate"
-OUTFLOW_QUANTILE = 0.90
 CONFIG_FIELDS = ("regularization", "c", "clip_ratios", "class_weight")
 KEY_FIELDS = ("fold", *CONFIG_FIELDS)
 SCORE_FIELDS = ("average_precision", "roc_auc")
 CSV_FIELDS = (*KEY_FIELDS, *SCORE_FIELDS, "run_id")
-
-
-def chronological_folds(data: pd.DataFrame) -> list:
-    """Split by reporting quarter using only available training outcomes."""
-    report_dates = pd.to_datetime(data["REPORT_DATE"])
-    quarters = report_dates.dt.to_period("Q")
-    filing_dates = pd.to_datetime(data["FILING_DATE"])
-    outcome_dates = pd.to_datetime(data["next_filing_date"])
-    outflows = data[OUTCOME_COLUMN]
-    folds = []
-    for quarter in sorted(quarters.unique())[1:]:
-        validation_rows = quarters == quarter
-        first_validation_filing = filing_dates[validation_rows].min()
-        training_rows = ((quarters < quarter) & (filing_dates < first_validation_filing) 
-                         & (outcome_dates < first_validation_filing))
-        training_outflows = outflows[training_rows]
-        cutoff = training_outflows.quantile(OUTFLOW_QUANTILE)
-        y_train = (training_outflows >= cutoff).astype(int)
-        y_validation = (outflows[validation_rows] >= cutoff).astype(int)
-        if y_train.nunique() == 2 and y_validation.nunique() == 2:
-            folds.append((str(quarter), training_rows, validation_rows, y_train, y_validation))
-    if len(folds) < FOLD_COUNT:
-        raise ValueError(f"Expected {FOLD_COUNT} valid reporting-quarter folds but found {len(folds)}.")
-    return folds[-FOLD_COUNT:]
 
 
 def read_checkpoint(path: Path, run_id: str, planned: dict) -> dict:
@@ -115,17 +88,6 @@ def print_summary(completed: dict, fold_count: int) -> None:
     print(summary.to_string(index=False, float_format="{:.4f}".format))
 
 
-def load_training_data() -> pd.DataFrame:
-    """Read only the predictors and outcome fields needed for tuning."""
-    columns = [*PREDICTOR_COLUMNS, OUTCOME_COLUMN, "REPORT_DATE", "FILING_DATE", "next_filing_date"]
-    filters = [(SPLIT_COLUMN, "==", "Train")]
-    data = pd.read_parquet(DATASET_PATH, columns=columns, filters=filters)
-    finite_outcomes = data[OUTCOME_COLUMN].map(math.isfinite)
-    if not finite_outcomes.all():
-        raise ValueError("Training outcomes must have finite next-quarter outflow rates.")
-    return data
-
-
 def prepare_search(data: pd.DataFrame):
     """Plan the fold fits and fingerprint the inputs."""
     folds = chronological_folds(data)
@@ -184,7 +146,7 @@ def run_tuning(restart: bool = False) -> None:
             if not pending:
                 continue
             print(f"{fold}, clipping={clipping}: {len(pending)} fits remaining", flush=True)
-            preprocessor = build_logistic_preprocessor(clip_ratios=clipping)
+            preprocessor = build_preprocessor(clip_ratios=clipping)
             X_train = preprocessor.fit_transform(predictors.loc[training_rows])
             X_validation = preprocessor.transform(predictors.loc[validation_rows])
             for key, (_, regularization, c_value, class_weight) in pending:

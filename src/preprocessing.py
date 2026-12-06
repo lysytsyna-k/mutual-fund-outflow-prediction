@@ -55,8 +55,8 @@ class FinancialRatioClipper(TransformerMixin, BaseEstimator):
         return clipped
 
 
-def build_logistic_preprocessor(*, clip_ratios: bool = False) -> Pipeline:
-    """Impute and scale numeric predictors and encode reporting quarter."""
+def build_preprocessor(*, clip_ratios: bool = False) -> Pipeline:
+    """Optionally clip ratios, impute and scale numeric predictors, and encode reporting quarter."""
     scaled_columns = [column for column in PREDICTOR_COLUMNS if column != "reporting_quarter"]
     numeric_pipeline = Pipeline([("impute", SimpleImputer(strategy="median", keep_empty_features=True)), ("scale", StandardScaler())])
     quarter_encoder = OneHotEncoder(handle_unknown="ignore", drop="first", sparse_output=False)
@@ -100,7 +100,7 @@ def main() -> None:
     dataset = load_modeling_dataset()
     splits = split_modeling_dataset(dataset)
     X_train, _ = splits["Train"]
-    preprocessor = build_logistic_preprocessor(clip_ratios=False).fit(X_train)
+    preprocessor = build_preprocessor(clip_ratios=False).fit(X_train)
     X_validation, _ = splits["Validation"]
     train_transformed = preprocessor.transform(X_train)
     validation_transformed = preprocessor.transform(X_validation)
