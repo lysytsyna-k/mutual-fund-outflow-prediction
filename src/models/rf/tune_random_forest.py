@@ -64,6 +64,27 @@ def stage_two_configurations(scores: pd.DataFrame, fold_count: int) -> list:
     return configurations
 
 
+def load_best_configuration(data: pd.DataFrame) -> tuple[pd.Series, list]:
+    """Return the highest-AP configuration scored on every training fold."""
+    if not RESULTS_PATH.exists():
+        raise FileNotFoundError("Run python -m src.models.rf.tune_random_forest first.")
+    folds = chronological_folds(data)
+    fold_names = [fold[0] for fold in folds]
+    scores = pd.read_csv(RESULTS_PATH, keep_default_na=False, float_precision="round_trip",
+                        dtype={field: str for field in CONFIG_FIELDS})
+    scores = scores.loc[scores["fold"].isin(fold_names)].copy()
+    for field in ("average_precision", "roc_auc"):
+        scores[field] = pd.to_numeric(scores[field], errors="coerce")
+        scores = scores.loc[scores[field].between(0, 1)].copy()
+    scores = scores.drop_duplicates()
+    if scores.duplicated(list(KEY_FIELDS)).any():
+        raise ValueError("Conflicting tuning scores for the same configuration and fold.")
+    ranked = rank_configurations(scores, len(folds))
+    if ranked.empty:
+        raise ValueError("No configuration has scores for all training folds. Run tuning again.")
+    return ranked.iloc[0], folds
+
+
 def run_tuning() -> None:
     """Score both stages on each chronological fold."""
     data = load_training_data()
