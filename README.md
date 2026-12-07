@@ -38,15 +38,17 @@ python -m src.models.lr.logistic_regression
 
 Logistic Regression uses the included `results/logistic_regression_cv.csv`. To rerun tuning, use `python -m src.models.lr.tune_logistic_regression`.
 
+The model command reports validation metrics, saves record-level predictions in `results/predictions/`, and computes permutation importance with the same fitted pipeline.
+
 ## Full workflow
 
 1. Download N-PORT with `python src/download_hf_sec_nport.py`.
 2. Run `python -m marimo edit notebooks/02_data_preparation.py` and execute all cells to export the candidate filings.
 3. Run `python -m marimo edit notebooks/03_feature_engineering.py` and execute all cells to generate `data/processed/modeling_dataset.parquet`.
-4. Run the Quick start commands.
+4. Run `python src/preprocessing.py` and `python src/dummy_classifier.py`.
 5. Run `python src/historical_outflow_baseline.py` to evaluate the historical outflow baseline.
-6. Run `python -m src.feature_importance` to calculate permutation feature importance for all three models and generate individual and combined visualizations.
-7. Run `python -m src.generate_predictions` to generate and save record-level validation predictions for the tuned Random Forest, Decision Tree, and Logistic Regression models. These predictions are used for downstream error and subgroup analysis.
+6. Run `python -m src.models.lr.logistic_regression`, `python -m src.models.dt.train_decision_tree`, and `python -m src.models.rf.train_random_forest`. Each command selects its threshold from chronological out-of-fold predictions, then fits one final pipeline for validation metrics, record-level predictions, and permutation importance.
+7. Run `python -m src.feature_importance` to combine the three saved permutation importance summaries into a CSV and plot.
 8. Run `python -m src.error_analysis` to analyze classification errors across all three models, including confusion matrices, feature distributions, missing feature values, and cross-model error comparisons.
 
 **Team** — Kateryna Lysytsyna, Maximillian Kildon, and Jenny Morgan

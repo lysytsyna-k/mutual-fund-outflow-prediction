@@ -6,17 +6,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from sklearn.inspection import permutation_importance
 
-from src.models.common import (
-    load_evaluation_splits,
-    load_training_data,
-    RANDOM_STATE,
-)
-
-from src.model_training import (
-    train_random_forest,
-    train_decision_tree,
-    train_logistic_regression,
-)
+from src.models.common import RANDOM_STATE
 
 RESULTS_DIR = Path(__file__).resolve().parents[1] / "results" / "feature_importance"
 
@@ -50,6 +40,7 @@ def calculate_feature_importance(pipeline, X_validation, y_validation):
     return results
 
 def save_results(results, model_name):
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     results.to_csv(
         RESULTS_DIR / f"{model_name}_feature_importance.csv",
         index=False
@@ -86,6 +77,11 @@ def plot_feature_importance(results, model_name):
     )
 
     plt.close()
+
+def save_feature_importance(pipeline, X_validation, y_validation, model_name):
+    results = calculate_feature_importance(pipeline, X_validation, y_validation)
+    save_results(results, model_name)
+    plot_feature_importance(results, model_name)
 
 def plot_combined_feature_importance():
     # Load saved feature importance results
@@ -154,42 +150,6 @@ def plot_combined_feature_importance():
 
     plt.close()
 
-def main() -> None:
-    # Create output directory
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Load data
-    training_data = load_training_data()
-    X_train, y_train, X_validation, y_validation = load_evaluation_splits()
-
-    # Define models and their training functions
-    models = {
-        "random_forest": train_random_forest,
-        "decision_tree": train_decision_tree,
-        "logistic_regression": train_logistic_regression
-    }
-
-    # Evaluate feature importance for each model
-    for model_name, train_function in models.items():
-
-        pipeline, _ = train_function(
-            training_data,
-            X_train,
-            y_train
-        )
-
-        results = calculate_feature_importance(
-            pipeline,
-            X_validation,
-            y_validation
-        )
-
-        save_results(results, model_name)
-        plot_feature_importance(results, model_name)
-
-    # Compare feature importance across models
-    plot_combined_feature_importance()
-
 
 if __name__ == "__main__":
-    main()
+    plot_combined_feature_importance()

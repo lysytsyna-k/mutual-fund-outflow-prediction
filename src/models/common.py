@@ -2,6 +2,7 @@
 
 import math
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -16,6 +17,7 @@ RANDOM_STATE = 42
 FOLD_COUNT = 4
 OUTCOME_COLUMN = "next_net_outflow_rate"
 OUTFLOW_QUANTILE = 0.90
+PREDICTIONS_DIR = Path(__file__).resolve().parents[2] / "results" / "predictions"
 
 
 def build_pipeline(model: BaseEstimator, model_step_name: str, clip_ratios: bool = False) -> Pipeline:
@@ -25,14 +27,41 @@ def build_pipeline(model: BaseEstimator, model_step_name: str, clip_ratios: bool
     return Pipeline(steps)
 
 
-def fit_predict_probabilities(model: BaseEstimator, X_train: pd.DataFrame, y_train: pd.Series, X_score: pd.DataFrame) -> np.ndarray:
-    """Fit on training rows and predict positive-class probabilities."""
+def fit_model(model: BaseEstimator, X_train: pd.DataFrame, y_train: pd.Series) -> None:
+    """Fit on training rows with convergence warnings enabled."""
     with warnings.catch_warnings():
         warnings.simplefilter("always", ConvergenceWarning)
         model.fit(X_train, y_train)
+
+
+def predict_probabilities(model: BaseEstimator, X_score: pd.DataFrame) -> np.ndarray:
+    """Return positive-class probabilities from a fitted model."""
     probabilities = model.predict_proba(X_score)
     positive_class = model.classes_ == 1
     return probabilities[:, positive_class].ravel()
+
+
+def save_validation_predictions(model_name: str, X_validation: pd.DataFrame, y_validation: pd.Series,
+                                probabilities: np.ndarray, threshold: float) -> None:
+    """Export record-level validation predictions for error analysis."""
+    results = X_validation.copy()
+    results.insert(0, "record_id", X_validation.index)
+    results["actual_label"] = y_validation.to_numpy()
+    results["predicted_label"] = (probabilities >= threshold).astype(int)
+    results["predicted_probability"] = probabilities
+    results["threshold"] = threshold
+
+    PREDICTIONS_DIR.mkdir(parents=True, exist_ok=True)
+    output_path = PREDICTIONS_DIR / f"{model_name}_validation_predictions.csv"
+    results.to_csv(output_path, index=False)
+    print(f"\nPredictions saved to: {output_path}")
+    print(f"Records saved: {len(results)}")
+
+
+def fit_predict_probabilities(model: BaseEstimator, X_train: pd.DataFrame, y_train: pd.Series, X_score: pd.DataFrame) -> np.ndarray:
+    """Fit on training rows and predict positive-class probabilities."""
+    fit_model(model, X_train, y_train)
+    return predict_probabilities(model, X_score)
 
 
 def ranking_metrics(y: pd.Series, probabilities: np.ndarray) -> dict:

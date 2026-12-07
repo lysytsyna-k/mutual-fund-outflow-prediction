@@ -1,14 +1,16 @@
 """Train the tuned logistic regression model and evaluate it on validation."""
 
 import pandas as pd
-from src.models.common import (build_pipeline, classification_metrics, fit_predict_probabilities, load_evaluation_splits,
-                               load_training_data, select_training_threshold)
+from src.feature_importance import save_feature_importance
+from src.models.common import (build_pipeline, classification_metrics, fit_model, load_evaluation_splits,
+                               load_training_data, predict_probabilities, save_validation_predictions,
+                               select_training_threshold)
 from src.models.lr.logistic_regression_common import build_regularized_model
 from src.models.lr.tune_logistic_regression import load_best_configuration
 
 
-def main() -> None:
-    training_data = load_training_data()
+def train_logistic_regression(training_data, X_train, y_train, calculate_threshold=False):
+    """Fit the tuned pipeline and optionally select its training threshold."""
     best, folds = load_best_configuration(training_data)
     regularization = best["regularization"]
     c_value = float(best["c"])
@@ -18,14 +20,25 @@ def main() -> None:
         class_weight = None
     model = build_regularized_model(regularization, c_value, class_weight=class_weight)
     pipeline = build_pipeline(model, "logistic_regression", clip_ratios=clipping)
-    threshold = select_training_threshold(pipeline, training_data, folds)
-    X_train, y_train, X_validation, y_validation = load_evaluation_splits()
-    probabilities = fit_predict_probabilities(pipeline, X_train, y_train, X_validation)
-    scores = classification_metrics(y_validation, probabilities, threshold)
+    threshold = None
+    if calculate_threshold:
+        threshold = select_training_threshold(pipeline, training_data, folds)
+    fit_model(pipeline, X_train, y_train)
     print(f"{regularization}, C={c_value:g}, clipping={clipping}, class_weight={class_weight}")
+    return pipeline, threshold
+
+
+def main() -> None:
+    training_data = load_training_data()
+    X_train, y_train, X_validation, y_validation = load_evaluation_splits()
+    pipeline, threshold = train_logistic_regression(training_data, X_train, y_train, calculate_threshold=True)
+    probabilities = predict_probabilities(pipeline, X_validation)
+    scores = classification_metrics(y_validation, probabilities, threshold)
     print(f"Training out-of-fold F1 threshold: {threshold:.8g}")
     summary = pd.DataFrame([scores])
     print(summary.to_string(index=False, float_format="{:.4f}".format))
+    save_validation_predictions("logistic_regression", X_validation, y_validation, probabilities, threshold)
+    save_feature_importance(pipeline, X_validation, y_validation, "logistic_regression")
 
 
 if __name__ == "__main__":
