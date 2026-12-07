@@ -1,155 +1,49 @@
-"""Evaluate feature importance using permutation importance."""
+"""Evaluate fitted models using permutation importance."""
 
 from pathlib import Path
 
 import pandas as pd
-import matplotlib.pyplot as plt
 from sklearn.inspection import permutation_importance
-
+from sklearn.pipeline import Pipeline
 from src.models.common import RANDOM_STATE
+
 
 RESULTS_DIR = Path(__file__).resolve().parents[1] / "results" / "feature_importance"
 
-def calculate_feature_importance(pipeline, X_validation, y_validation):
+
+def calculate_feature_importance(pipeline: Pipeline, X_validation: pd.DataFrame, y_validation: pd.Series) -> pd.DataFrame:
+    """Rank features by the decrease in validation average precision."""
     print("Calculating permutation importance...")
-
-    importance = permutation_importance(
-        pipeline,
-        X_validation,
-        y_validation,
-        scoring="average_precision",
-        n_repeats=10,
-        random_state=RANDOM_STATE
-    )
-
+    importance = permutation_importance(pipeline, X_validation, y_validation, scoring="average_precision",
+                                       n_repeats=10, random_state=RANDOM_STATE)
     print("Permutation importance complete.")
+    results = pd.DataFrame({"feature": X_validation.columns, "importance_mean": importance.importances_mean,
+                            "importance_std": importance.importances_std})
+    return results.sort_values(by="importance_mean", ascending=False).reset_index(drop=True)
 
-    # Organize feature importance results
-    results = pd.DataFrame({
-        "feature": X_validation.columns,
-        "importance_mean": importance.importances_mean,
-        "importance_std": importance.importances_std
-    })
 
-    # Rank features by importance
-    results = results.sort_values(
-        by="importance_mean",
-        ascending=False
-    ).reset_index(drop=True)
-
-    return results
-
-def save_results(results, model_name):
+def save_feature_importance(pipeline: Pipeline, X_validation: pd.DataFrame, y_validation: pd.Series,
+                            model_name: str) -> None:
+    """Export permutation importance for a fitted pipeline."""
+    results = calculate_feature_importance(pipeline, X_validation, y_validation)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    results.to_csv(
-        RESULTS_DIR / f"{model_name}_feature_importance.csv",
-        index=False
-    )
-
+    results.to_csv(RESULTS_DIR / f"{model_name}_feature_importance.csv", index=False)
     print(results.to_string(index=False))
 
-def plot_feature_importance(results, model_name):
-    plot_data = results.sort_values("importance_mean")
 
-    plt.figure(figsize=(10, 8))
-
-    plt.barh(
-        plot_data["feature"],
-        plot_data["importance_mean"],
-        xerr=plot_data["importance_std"],
-        capsize=3
-    )
-
-    plt.axvline(0, color="black", linewidth=0.8)
-
-    plt.xlabel("Mean Decrease in Average Precision")
-    plt.ylabel("Feature")
-
-    model_title = model_name.replace("_", " ").title()
-    plt.title(f"{model_title} - Permutation Feature Importance")
-
-    plt.tight_layout()
-
-    plt.savefig(
-        RESULTS_DIR / f"{model_name}_feature_importance.png",
-        dpi=300,
-        bbox_inches="tight"
-    )
-
-    plt.close()
-
-def save_feature_importance(pipeline, X_validation, y_validation, model_name):
-    results = calculate_feature_importance(pipeline, X_validation, y_validation)
-    save_results(results, model_name)
-    plot_feature_importance(results, model_name)
-
-def plot_combined_feature_importance():
-    # Load saved feature importance results
-    rf = pd.read_csv(
-        RESULTS_DIR / "random_forest_feature_importance.csv"
-    )
-
-    dt = pd.read_csv(
-        RESULTS_DIR / "decision_tree_feature_importance.csv"
-    )
-
-    lr = pd.read_csv(
-        RESULTS_DIR / "logistic_regression_feature_importance.csv"
-    )
-
-    # Select and rename importance columns
+def save_combined_feature_importance() -> None:
+    """Combine saved importance scores and rank features by their mean."""
+    rf = pd.read_csv(RESULTS_DIR / "random_forest_feature_importance.csv")
+    dt = pd.read_csv(RESULTS_DIR / "decision_tree_feature_importance.csv")
+    lr = pd.read_csv(RESULTS_DIR / "logistic_regression_feature_importance.csv")
     rf = rf.set_index("feature")["importance_mean"]
     dt = dt.set_index("feature")["importance_mean"]
     lr = lr.set_index("feature")["importance_mean"]
-
-    # Combine results into one DataFrame
-    combined = pd.DataFrame({
-        "Random Forest": rf,
-        "Decision Tree": dt,
-        "Logistic Regression": lr
-    })
-
-    # Rank features by average importance across models
+    combined = pd.DataFrame({"Random Forest": rf, "Decision Tree": dt, "Logistic Regression": lr})
     combined["mean_importance"] = combined.mean(axis=1)
-
-    combined = combined.sort_values("mean_importance")
-
-    combined = combined.drop(columns="mean_importance")
-
-    # Save combined results
-    combined.to_csv(
-        RESULTS_DIR / "combined_feature_importance.csv"
-    )
-
-    # Plot combined feature importance
-    # Select the top 10 features for visualization
-    plot_data = combined.tail(10).copy()
-
-    # Format feature names for readability
-    plot_data.index = (
-        plot_data.index
-        .str.replace("_", " ")
-        .str.capitalize()
-    )
-
-    # Plot combined feature importance
-    ax = plot_data.plot.barh(figsize=(10, 5), width=0.8)
-
-    ax.axvline(0, color="black", linewidth=0.8)
-    ax.set_xlabel("Mean Decrease in Average Precision")
-    ax.set_ylabel("Feature")
-    ax.set_title("Top 10 Features by Mean Permutation Importance")
-
-    plt.tight_layout()
-
-    plt.savefig(
-        RESULTS_DIR / "combined_feature_importance.png",
-        dpi=300,
-        bbox_inches="tight"
-    )
-
-    plt.close()
+    combined = combined.sort_values("mean_importance").drop(columns="mean_importance")
+    combined.to_csv(RESULTS_DIR / "combined_feature_importance.csv")
 
 
 if __name__ == "__main__":
-    plot_combined_feature_importance()
+    save_combined_feature_importance()
