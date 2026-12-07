@@ -30,14 +30,14 @@ def train_logistic_regression(training_data, X_train, y_train, calculate_thresho
 
 def main() -> None:
     training_data = load_training_data()
-    X_train, y_train, X_validation, y_validation = load_evaluation_splits()
+    X_train, y_train, X_validation, y_validation, identifiers = load_evaluation_splits(include_identifiers=True)
     pipeline, threshold = train_logistic_regression(training_data, X_train, y_train, calculate_threshold=True)
     probabilities = predict_probabilities(pipeline, X_validation)
     scores = classification_metrics(y_validation, probabilities, threshold)
     print(f"Training out-of-fold F1 threshold: {threshold:.8g}")
     summary = pd.DataFrame([scores])
     print(summary.to_string(index=False, float_format="{:.4f}".format))
-    save_validation_predictions("logistic_regression", X_validation, y_validation, probabilities, threshold)
+    save_validation_predictions("logistic_regression", X_validation, y_validation, probabilities, threshold, identifiers)
     save_feature_importance(pipeline, X_validation, y_validation, "logistic_regression")
 
 

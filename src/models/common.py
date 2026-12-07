@@ -18,6 +18,7 @@ FOLD_COUNT = 4
 OUTCOME_COLUMN = "next_net_outflow_rate"
 OUTFLOW_QUANTILE = 0.90
 PREDICTIONS_DIR = Path(__file__).resolve().parents[2] / "results" / "predictions"
+VALIDATION_ID_COLUMNS = ("SERIES_ID", "REPORT_DATE")
 
 
 def build_pipeline(model: BaseEstimator, model_step_name: str, clip_ratios: bool = False) -> Pipeline:
@@ -42,10 +43,9 @@ def predict_probabilities(model: BaseEstimator, X_score: pd.DataFrame) -> np.nda
 
 
 def save_validation_predictions(model_name: str, X_validation: pd.DataFrame, y_validation: pd.Series,
-                                probabilities: np.ndarray, threshold: float) -> None:
+                                probabilities: np.ndarray, threshold: float, identifiers: pd.DataFrame) -> None:
     """Export record-level validation predictions for error analysis."""
-    results = X_validation.copy()
-    results.insert(0, "record_id", X_validation.index)
+    results = pd.concat([identifiers, X_validation], axis=1)
     results["actual_label"] = y_validation.to_numpy()
     results["predicted_label"] = (probabilities >= threshold).astype(int)
     results["predicted_probability"] = probabilities
@@ -126,9 +126,11 @@ def select_f1_threshold(labels: pd.Series, probabilities: np.ndarray) -> float:
     return float(thresholds[best_index])
 
 
-def load_evaluation_splits():
-    """Read the saved training and validation splits."""
+def load_evaluation_splits(include_identifiers: bool = False):
+    """Read the saved splits and optionally include validation identifiers."""
     columns = [*PREDICTOR_COLUMNS, TARGET_COLUMN, SPLIT_COLUMN]
+    if include_identifiers:
+        columns.extend(VALIDATION_ID_COLUMNS)
     filters = [(SPLIT_COLUMN, "in", ["Train", "Validation"])]
     data = pd.read_parquet(DATASET_PATH, columns=columns, filters=filters)
     predictors = data[list(PREDICTOR_COLUMNS)].apply(pd.to_numeric, errors="raise")
@@ -138,6 +140,13 @@ def load_evaluation_splits():
     y_train = data.loc[training, TARGET_COLUMN]
     X_validation = predictors.loc[validation]
     y_validation = data.loc[validation, TARGET_COLUMN]
+    if include_identifiers:
+        identifiers = data.loc[validation, list(VALIDATION_ID_COLUMNS)]
+        if identifiers.isna().any().any():
+            raise ValueError("Validation SERIES_ID and REPORT_DATE must be non-null.")
+        if identifiers.duplicated().any():
+            raise ValueError("Validation SERIES_ID and REPORT_DATE pairs must be unique.")
+        return X_train, y_train, X_validation, y_validation, identifiers
     return X_train, y_train, X_validation, y_validation
 
 
