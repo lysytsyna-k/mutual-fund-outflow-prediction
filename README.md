@@ -44,6 +44,8 @@ Logistic Regression uses the included `results/logistic_regression_cv.csv`. To r
 2. Run `python -m marimo edit notebooks/02_data_preparation.py` and execute all cells to export the candidate filings.
 3. Run `python -m marimo edit notebooks/03_feature_engineering.py` and execute all cells to generate `data/processed/modeling_dataset.parquet`.
 4. Run the Quick start commands.
+5. Run `python src/historical_outflow_baseline.py` to evaluate the historical outflow baseline.
+6. Run `python -m src.feature_importance` to calculate permutation feature importance for all three models and generate individual and combined visualizations.
 
 **Team** — Kateryna Lysytsyna, Maximillian Kildon, and Jenny Morgan
 
