@@ -10,13 +10,21 @@ We use fund characteristics and past investor flows to predict large net outflow
 
 Use Python 3.14 and run commands from the repository root.
 
+### Windows (PowerShell)
+
 ```powershell
 python -m venv .venv
 $env:Path = "$PWD\.venv\Scripts;$env:Path"
-python -m pip install marimo==0.25.2 duckdb numpy pandas pyarrow scikit-learn==1.9.1 huggingface-hub==0.36.0
+python -m pip install -r requirements.txt
 ```
 
-On macOS or Linux, use `python3.14 -m venv .venv` and `source .venv/bin/activate` for the first two lines.
+### macOS or Linux
+
+```bash
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
 
 ## Quick start
 
