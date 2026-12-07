@@ -11,7 +11,11 @@ from models.common import (
 )
 
 
-RESULTS_DIR = Path(__file__).resolve().parents[1] / "results"
+RESULTS_DIR = (
+    Path(__file__).resolve().parents[1]
+    / "results"
+    / "historical_baseline"
+)
 VALIDATION_RESULTS_PATH = RESULTS_DIR / "historical_outflow_validation.csv"
 PARAMETERS_PATH = RESULTS_DIR / "historical_outflow_parameters.csv"
 
