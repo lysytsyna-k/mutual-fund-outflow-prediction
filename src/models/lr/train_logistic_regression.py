@@ -7,7 +7,10 @@ from src.models.common import (build_pipeline, classification_metrics, fit_model
                                load_training_data, predict_probabilities, save_validation_predictions,
                                select_training_threshold)
 from src.models.lr.logistic_regression_common import build_regularized_model
-from src.models.lr.tune_logistic_regression import load_best_configuration
+from src.models.lr.tune_logistic_regression import RESULTS_PATH, load_best_configuration
+
+
+VALIDATION_RESULTS_PATH = RESULTS_PATH.parents[1] / "validation" / "logistic_regression_validation.csv"
 
 
 def train_logistic_regression(training_data, X_train, y_train, calculate_threshold=False):
@@ -37,6 +40,8 @@ def main() -> None:
     scores = classification_metrics(y_validation, probabilities, threshold)
     print(f"Training out-of-fold F1 threshold: {threshold:.8g}")
     summary = pd.DataFrame([scores])
+    VALIDATION_RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    summary.to_csv(VALIDATION_RESULTS_PATH, index=False)
     print(summary.to_string(index=False, float_format="{:.4f}".format))
     save_validation_predictions("logistic_regression", X_validation, y_validation, probabilities, threshold, identifiers)
     save_feature_importance(pipeline, X_validation, y_validation, "logistic_regression")

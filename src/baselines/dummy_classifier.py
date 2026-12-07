@@ -1,15 +1,18 @@
 """Set up a simple baseline to compare the models against."""
 
+from pathlib import Path
+
+import pandas as pd
 from sklearn.dummy import DummyClassifier
 from sklearn.metrics import average_precision_score, f1_score, precision_score, recall_score, roc_auc_score
-from src.models.preprocessing import load_modeling_dataset, split_modeling_dataset
+from src.models.common import load_evaluation_splits
+
+
+VALIDATION_RESULTS_PATH = Path(__file__).resolve().parents[2] / "results" / "baselines" / "dummy_classifier_validation.csv"
 
 
 def main() -> None:
-    dataset = load_modeling_dataset()
-    splits = split_modeling_dataset(dataset)
-    X_train, y_train = splits["Train"]
-    X_validation, y_validation = splits["Validation"]
+    X_train, y_train, X_validation, y_validation = load_evaluation_splits()
     print(f"Train: {len(X_train):} observations, {y_train.mean():.2%} positive targets")
     print(f"Validation: {len(X_validation):} observations, {y_validation.mean():.2%} positive targets")
 
@@ -36,6 +39,11 @@ def main() -> None:
     print(f"Validation Precision: {precision:.2f}")
     print(f"Validation Recall: {recall:.2f}")
     print(f"Validation F1: {f1:.2f}")
+
+    summary = pd.DataFrame([{"Average Precision": avg_precision, "ROC-AUC": roc_auc, "Precision": precision,
+                             "Recall": recall, "F1": f1}])
+    VALIDATION_RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    summary.to_csv(VALIDATION_RESULTS_PATH, index=False)
 
 
 if __name__ == "__main__":
