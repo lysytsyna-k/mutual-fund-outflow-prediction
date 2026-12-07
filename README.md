@@ -47,6 +47,7 @@ Logistic Regression uses the included `results/logistic_regression_cv.csv`. To r
 5. Run `python src/historical_outflow_baseline.py` to evaluate the historical outflow baseline.
 6. Run `python -m src.feature_importance` to calculate permutation feature importance for all three models and generate individual and combined visualizations.
 7. Run `python -m src.generate_predictions` to generate and save record-level validation predictions for the tuned Random Forest, Decision Tree, and Logistic Regression models. These predictions are used for downstream error and subgroup analysis.
+8. Run `python -m src.error_analysis` to analyze classification errors across all three models, including confusion matrices, feature distributions, missing feature values, and cross-model error comparisons.
 
 **Team** — Kateryna Lysytsyna, Maximillian Kildon, and Jenny Morgan
 
