@@ -6,14 +6,14 @@ from pathlib import Path
 import pandas as pd
 from sklearn.tree import DecisionTreeClassifier
 from src.models.common import RANDOM_STATE, chronological_folds, fit_predict_probabilities, load_training_data, ranking_metrics
-from src.preprocessing import PREDICTOR_COLUMNS, build_preprocessor
+from src.models.preprocessing import PREDICTOR_COLUMNS, build_preprocessor
 
 
 MAX_DEPTH_VALUES = (3, 5, 8, 12, 15)
 MIN_SAMPLES_LEAF_VALUES = (25, 50, 100, 200)
 CLASS_WEIGHTS = (None, "balanced")
 CONFIG_FIELDS = ("max_depth", "min_samples_leaf", "class_weight")
-RESULTS_PATH = Path(__file__).resolve().parents[3] / "results" / "decision_tree_cv.csv"
+RESULTS_PATH = Path(__file__).resolve().parents[3] / "results" / "tuning" / "decision_tree_cv.csv"
 
 
 def build_decision_tree(max_depth: int, min_samples_leaf: int, class_weight: str | None = None) -> DecisionTreeClassifier:

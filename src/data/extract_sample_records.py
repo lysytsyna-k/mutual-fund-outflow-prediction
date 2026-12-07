@@ -9,7 +9,7 @@ import re
 import pandas as pd
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = ROOT / "data" / "raw" / "sec_nport_hf"
 OUTPUT_PATH = ROOT / "proposal" / "sample_records.csv"
 

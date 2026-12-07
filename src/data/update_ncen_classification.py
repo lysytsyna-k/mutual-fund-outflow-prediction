@@ -15,7 +15,7 @@ import duckdb
 import pandas as pd
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 ARCHIVE_DIR = ROOT / "data" / "raw" / "sec_ncen"
 COMPACT_PATH = ROOT / "data" / "processed" / "ncen_fund_classification.parquet"
 FUND_COLUMNS = (

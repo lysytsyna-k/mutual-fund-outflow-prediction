@@ -10,7 +10,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.utils.validation import check_is_fitted
 
-DATASET_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "modeling_dataset.parquet"
+DATASET_PATH = Path(__file__).resolve().parents[2] / "data" / "processed" / "modeling_dataset.parquet"
 TARGET_COLUMN = "large_outflow_next_quarter"
 SPLIT_COLUMN = "split"
 SPLIT_LABELS = ("Train", "Validation", "Test")

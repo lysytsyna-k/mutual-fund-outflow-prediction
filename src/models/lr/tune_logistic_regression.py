@@ -10,11 +10,11 @@ from tempfile import NamedTemporaryFile
 import pandas as pd
 from src.models.common import OUTFLOW_QUANTILE, chronological_folds, fit_predict_probabilities, load_training_data, ranking_metrics
 from src.models.lr.logistic_regression_common import build_regularized_model
-from src.preprocessing import PREDICTOR_COLUMNS, build_preprocessor
+from src.models.preprocessing import PREDICTOR_COLUMNS, build_preprocessor
 
 
 C_VALUES = (0.1, 1.0, 10.0, 100.0)
-RESULTS_PATH = Path(__file__).resolve().parents[3] / "results" / "logistic_regression_cv.csv"
+RESULTS_PATH = Path(__file__).resolve().parents[3] / "results" / "tuning" / "logistic_regression_cv.csv"
 CHECKPOINT_VERSION = 2
 CONFIG_FIELDS = ("regularization", "c", "clip_ratios", "class_weight")
 KEY_FIELDS = ("fold", *CONFIG_FIELDS)

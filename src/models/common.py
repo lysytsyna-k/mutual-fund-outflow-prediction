@@ -2,6 +2,7 @@
 
 import math
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -9,13 +10,15 @@ from sklearn.base import BaseEstimator, clone
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.metrics import average_precision_score, f1_score, precision_recall_curve, precision_score, recall_score, roc_auc_score
 from sklearn.pipeline import Pipeline
-from src.preprocessing import DATASET_PATH, PREDICTOR_COLUMNS, SPLIT_COLUMN, TARGET_COLUMN, build_preprocessor
+from src.models.preprocessing import DATASET_PATH, PREDICTOR_COLUMNS, SPLIT_COLUMN, TARGET_COLUMN, build_preprocessor
 
 
 RANDOM_STATE = 42
 FOLD_COUNT = 4
 OUTCOME_COLUMN = "next_net_outflow_rate"
 OUTFLOW_QUANTILE = 0.90
+PREDICTIONS_DIR = Path(__file__).resolve().parents[2] / "results" / "predictions"
+VALIDATION_ID_COLUMNS = ("SERIES_ID", "REPORT_DATE")
 
 
 def build_pipeline(model: BaseEstimator, model_step_name: str, clip_ratios: bool = False) -> Pipeline:
@@ -25,14 +28,40 @@ def build_pipeline(model: BaseEstimator, model_step_name: str, clip_ratios: bool
     return Pipeline(steps)
 
 
-def fit_predict_probabilities(model: BaseEstimator, X_train: pd.DataFrame, y_train: pd.Series, X_score: pd.DataFrame) -> np.ndarray:
-    """Fit on training rows and predict positive-class probabilities."""
+def fit_model(model: BaseEstimator, X_train: pd.DataFrame, y_train: pd.Series) -> None:
+    """Fit on training rows with convergence warnings enabled."""
     with warnings.catch_warnings():
         warnings.simplefilter("always", ConvergenceWarning)
         model.fit(X_train, y_train)
+
+
+def predict_probabilities(model: BaseEstimator, X_score: pd.DataFrame) -> np.ndarray:
+    """Return positive-class probabilities from a fitted model."""
     probabilities = model.predict_proba(X_score)
     positive_class = model.classes_ == 1
     return probabilities[:, positive_class].ravel()
+
+
+def save_validation_predictions(model_name: str, X_validation: pd.DataFrame, y_validation: pd.Series,
+                                probabilities: np.ndarray, threshold: float, identifiers: pd.DataFrame) -> None:
+    """Export record-level validation predictions for error analysis."""
+    results = pd.concat([identifiers, X_validation], axis=1)
+    results["actual_label"] = y_validation.to_numpy()
+    results["predicted_label"] = (probabilities >= threshold).astype(int)
+    results["predicted_probability"] = probabilities
+    results["threshold"] = threshold
+
+    PREDICTIONS_DIR.mkdir(parents=True, exist_ok=True)
+    output_path = PREDICTIONS_DIR / f"{model_name}_validation_predictions.csv"
+    results.to_csv(output_path, index=False)
+    print(f"\nPredictions saved to: {output_path}")
+    print(f"Records saved: {len(results)}")
+
+
+def fit_predict_probabilities(model: BaseEstimator, X_train: pd.DataFrame, y_train: pd.Series, X_score: pd.DataFrame) -> np.ndarray:
+    """Fit on training rows and predict positive-class probabilities."""
+    fit_model(model, X_train, y_train)
+    return predict_probabilities(model, X_score)
 
 
 def ranking_metrics(y: pd.Series, probabilities: np.ndarray) -> dict:
@@ -97,9 +126,11 @@ def select_f1_threshold(labels: pd.Series, probabilities: np.ndarray) -> float:
     return float(thresholds[best_index])
 
 
-def load_evaluation_splits():
-    """Read the saved training and validation splits."""
+def load_evaluation_splits(include_identifiers: bool = False):
+    """Read the saved splits and optionally include validation identifiers."""
     columns = [*PREDICTOR_COLUMNS, TARGET_COLUMN, SPLIT_COLUMN]
+    if include_identifiers:
+        columns.extend(VALIDATION_ID_COLUMNS)
     filters = [(SPLIT_COLUMN, "in", ["Train", "Validation"])]
     data = pd.read_parquet(DATASET_PATH, columns=columns, filters=filters)
     predictors = data[list(PREDICTOR_COLUMNS)].apply(pd.to_numeric, errors="raise")
@@ -109,6 +140,13 @@ def load_evaluation_splits():
     y_train = data.loc[training, TARGET_COLUMN]
     X_validation = predictors.loc[validation]
     y_validation = data.loc[validation, TARGET_COLUMN]
+    if include_identifiers:
+        identifiers = data.loc[validation, list(VALIDATION_ID_COLUMNS)]
+        if identifiers.isna().any().any():
+            raise ValueError("Validation SERIES_ID and REPORT_DATE must be non-null.")
+        if identifiers.duplicated().any():
+            raise ValueError("Validation SERIES_ID and REPORT_DATE pairs must be unique.")
+        return X_train, y_train, X_validation, y_validation, identifiers
     return X_train, y_train, X_validation, y_validation
 
 
