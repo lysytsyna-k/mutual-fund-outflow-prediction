@@ -31,25 +31,25 @@ python -m pip install -r requirements.txt
 The prepared dataset is included at `data/processed/modeling_dataset.parquet`. After setup, run:
 
 ```text
-python src/preprocessing.py
-python src/dummy_classifier.py
-python -m src.models.lr.logistic_regression
+python -m src.models.preprocessing
+python -m src.baselines.dummy_classifier
+python -m src.models.lr.train_logistic_regression
 ```
 
-Logistic Regression uses the included `results/logistic_regression_cv.csv`. To rerun tuning, use `python -m src.models.lr.tune_logistic_regression`.
+Logistic Regression uses the included `results/tuning/logistic_regression_cv.csv`. To rerun tuning, use `python -m src.models.lr.tune_logistic_regression`.
 
-Each model command reports validation metrics and uses the same fitted pipeline to save record-level predictions in `results/predictions/` and permutation importance in `results/feature_importance/`. Decision Tree and Random Forest also save their validation metrics as CSVs.
+Each model command reports validation metrics and uses the same fitted pipeline to save record-level predictions in `results/predictions/` and permutation importance in `results/feature_importance/`. Decision Tree and Random Forest also save their validation metrics in `results/validation/`. Model tuning scripts save their CSVs in `results/tuning/`.
 
 ## Full workflow
 
-1. Download N-PORT with `python src/download_hf_sec_nport.py`.
+1. Download N-PORT with `python src/data/download_hf_sec_nport.py`.
 2. Run `python -m marimo edit notebooks/02_data_preparation.py` and execute all cells to export the candidate filings.
 3. Run `python -m marimo edit notebooks/03_feature_engineering.py` and execute all cells to generate `data/processed/modeling_dataset.parquet`.
-4. Run `python src/preprocessing.py` and `python src/dummy_classifier.py`.
-5. Run `python -m src.historical_outflow_baseline` to evaluate the historical outflow baseline.
-6. Run `python -m src.models.lr.logistic_regression`, `python -m src.models.dt.train_decision_tree`, and `python -m src.models.rf.train_random_forest`. Each command selects its threshold from chronological out-of-fold predictions and fits one final pipeline for the validation outputs.
-7. After all three model runs, run `python -m src.feature_importance` to combine the saved permutation importance summaries into one CSV.
-8. Run `python -m src.error_analysis` to align the saved predictions by `SERIES_ID` and `REPORT_DATE` and export classification error, feature, missingness, and cross-model summaries.
+4. Run `python -m src.models.preprocessing` and `python -m src.baselines.dummy_classifier`.
+5. Run `python -m src.baselines.historical_outflow_baseline` to evaluate the historical outflow baseline and save its metrics and parameters in `results/baselines/`.
+6. Run `python -m src.models.lr.train_logistic_regression`, `python -m src.models.dt.train_decision_tree`, and `python -m src.models.rf.train_random_forest`. Each command selects its threshold from chronological out-of-fold predictions and fits one final pipeline for the validation outputs.
+7. After all three model runs, run `python -m src.analysis.feature_importance` to combine the saved permutation importance summaries into one CSV.
+8. Run `python -m src.analysis.error_analysis` to align the saved predictions by `SERIES_ID` and `REPORT_DATE` and export classification error, feature, missingness, and cross-model summaries.
 
 **Team** — Kateryna Lysytsyna, Maximillian Kildon, and Jenny Morgan
 

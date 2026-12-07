@@ -6,7 +6,7 @@ import pandas as pd
 from src.models.common import load_evaluation_splits, classification_metrics, select_f1_threshold
 
 
-RESULTS_DIR = Path(__file__).resolve().parents[1] / "results" / "historical_baseline"
+RESULTS_DIR = Path(__file__).resolve().parents[2] / "results" / "baselines"
 VALIDATION_RESULTS_PATH = RESULTS_DIR / "historical_outflow_validation.csv"
 PARAMETERS_PATH = RESULTS_DIR / "historical_outflow_parameters.csv"
 

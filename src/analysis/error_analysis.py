@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pandas as pd
 from src.models.common import VALIDATION_ID_COLUMNS
-from src.preprocessing import DATASET_PATH, SPLIT_COLUMN, TARGET_COLUMN
+from src.models.preprocessing import DATASET_PATH, SPLIT_COLUMN, TARGET_COLUMN
 
 
-PROJECT_DIR = Path(__file__).resolve().parents[1]
+PROJECT_DIR = Path(__file__).resolve().parents[2]
 PREDICTIONS_DIR = PROJECT_DIR / "results" / "predictions"
 RESULTS_DIR = PROJECT_DIR / "results" / "error_analysis"
 

@@ -2,14 +2,14 @@
 Use `py -m src.models.dt.train_decision_tree` to run."""
 
 import pandas as pd
-from src.feature_importance import save_feature_importance
+from src.analysis.feature_importance import save_feature_importance
 from src.models.common import (build_pipeline, classification_metrics, fit_model, load_evaluation_splits,
                                load_training_data, predict_probabilities, save_validation_predictions,
                                select_training_threshold)
 from src.models.dt.tune_decision_tree import RESULTS_PATH, build_decision_tree, load_best_configuration
 
 
-VALIDATION_RESULTS_PATH = RESULTS_PATH.with_name("decision_tree_validation.csv")
+VALIDATION_RESULTS_PATH = RESULTS_PATH.parents[1] / "validation" / "decision_tree_validation.csv"
 
 
 def train_decision_tree(training_data, X_train, y_train, calculate_threshold=False):
@@ -38,6 +38,7 @@ def main() -> None:
     scores = classification_metrics(y_validation, probabilities, threshold)
     print(f"Training out-of-fold F1 threshold: {threshold:.8g}")
     summary = pd.DataFrame([scores])
+    VALIDATION_RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
     summary.to_csv(VALIDATION_RESULTS_PATH, index=False)
     print(summary.to_string(index=False, float_format="{:.4f}".format))
     save_validation_predictions("decision_tree", X_validation, y_validation, probabilities, threshold, identifiers)

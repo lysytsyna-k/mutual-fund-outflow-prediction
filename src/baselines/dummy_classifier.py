@@ -2,7 +2,7 @@
 
 from sklearn.dummy import DummyClassifier
 from sklearn.metrics import average_precision_score, f1_score, precision_score, recall_score, roc_auc_score
-from preprocessing import load_modeling_dataset, split_modeling_dataset
+from src.models.preprocessing import load_modeling_dataset, split_modeling_dataset
 
 
 def main() -> None:

@@ -7,7 +7,7 @@ from random import Random
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from src.models.common import RANDOM_STATE, chronological_folds, fit_predict_probabilities, load_training_data, ranking_metrics
-from src.preprocessing import PREDICTOR_COLUMNS, build_preprocessor
+from src.models.preprocessing import PREDICTOR_COLUMNS, build_preprocessor
 
 
 MAX_DEPTH_VALUES = (8, 12, 20, None)
@@ -20,7 +20,7 @@ STAGE_TWO_TREES = (200, 300)
 STAGE_TWO_COUNT = 3
 CONFIG_FIELDS = ("n_estimators", "max_depth", "min_samples_leaf", "max_features", "class_weight")
 KEY_FIELDS = ("fold", *CONFIG_FIELDS)
-RESULTS_PATH = Path(__file__).resolve().parents[3] / "results" / "random_forest_cv.csv"
+RESULTS_PATH = Path(__file__).resolve().parents[3] / "results" / "tuning" / "random_forest_cv.csv"
 
 
 def build_random_forest(n_estimators: int, max_depth: int | None, min_samples_leaf: int,

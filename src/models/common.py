@@ -10,7 +10,7 @@ from sklearn.base import BaseEstimator, clone
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.metrics import average_precision_score, f1_score, precision_recall_curve, precision_score, recall_score, roc_auc_score
 from sklearn.pipeline import Pipeline
-from src.preprocessing import DATASET_PATH, PREDICTOR_COLUMNS, SPLIT_COLUMN, TARGET_COLUMN, build_preprocessor
+from src.models.preprocessing import DATASET_PATH, PREDICTOR_COLUMNS, SPLIT_COLUMN, TARGET_COLUMN, build_preprocessor
 
 
 RANDOM_STATE = 42

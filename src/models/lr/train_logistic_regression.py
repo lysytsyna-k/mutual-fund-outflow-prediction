@@ -1,7 +1,8 @@
-"""Train the tuned logistic regression model and evaluate it on validation."""
+"""Train the tuned logistic regression model and evaluate it on validation.
+Use `py -m src.models.lr.train_logistic_regression` to run."""
 
 import pandas as pd
-from src.feature_importance import save_feature_importance
+from src.analysis.feature_importance import save_feature_importance
 from src.models.common import (build_pipeline, classification_metrics, fit_model, load_evaluation_splits,
                                load_training_data, predict_probabilities, save_validation_predictions,
                                select_training_threshold)

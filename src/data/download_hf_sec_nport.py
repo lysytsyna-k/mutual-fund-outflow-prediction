@@ -7,7 +7,7 @@ import pyarrow.parquet as pq
 from huggingface_hub import HfApi, hf_hub_download
 
 REPO_ID = "trader298/sec-nport"
-RAW_DIR = Path(__file__).resolve().parents[1] / "data" / "raw" / "sec_nport_hf"
+RAW_DIR = Path(__file__).resolve().parents[2] / "data" / "raw" / "sec_nport_hf"
 TABLES = ["FUND_REPORTED_INFO", "SUBMISSION"]
 YEARS = [2023, 2024, 2025]
 

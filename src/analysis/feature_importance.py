@@ -8,7 +8,7 @@ from sklearn.pipeline import Pipeline
 from src.models.common import RANDOM_STATE
 
 
-RESULTS_DIR = Path(__file__).resolve().parents[1] / "results" / "feature_importance"
+RESULTS_DIR = Path(__file__).resolve().parents[2] / "results" / "feature_importance"
 
 
 def calculate_feature_importance(pipeline: Pipeline, X_validation: pd.DataFrame, y_validation: pd.Series) -> pd.DataFrame:
