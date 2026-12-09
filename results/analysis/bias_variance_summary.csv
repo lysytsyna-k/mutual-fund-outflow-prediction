@@ -1,0 +1,4 @@
+model,configuration,bootstrap_seed,estimator_seed,n_repetitions,n_training_funds,n_validation,prediction_variance,squared_bias_proxy,average_brier_score,is_stable
+logistic_regression,"{""regularization"": ""L2"", ""c"": ""100.0"", ""clip_ratios"": ""True"", ""class_weight"": ""balanced""}",123,42,50,7830,7767,0.0005601551345050076,0.17866773595340343,0.17922789108790843,True
+decision_tree,"{""max_depth"": ""12"", ""min_samples_leaf"": ""100"", ""class_weight"": ""None""}",123,42,50,7830,7767,0.00537770202554241,0.08601826587474047,0.09139596790028287,True
+random_forest,"{""n_estimators"": ""300"", ""max_depth"": ""12"", ""min_samples_leaf"": ""50"", ""max_features"": ""0.7"", ""class_weight"": ""None""}",123,42,50,7830,7767,0.0005226799777840712,0.08566225920703668,0.08618493918482079,True

@@ -69,14 +69,16 @@ def ranking_metrics(y: pd.Series, probabilities: np.ndarray) -> dict:
     return {"Average Precision": average_precision_score(y, probabilities), "ROC-AUC": roc_auc_score(y, probabilities)}
 
 
+def label_metrics(y: pd.Series, predictions: np.ndarray) -> dict:
+    """Calculate metrics from predicted class labels."""
+    return {"Precision": precision_score(y, predictions, zero_division=0),
+            "Recall": recall_score(y, predictions, zero_division=0),
+            "F1": f1_score(y, predictions, zero_division=0)}
+
+
 def classification_metrics(y: pd.Series, probabilities: np.ndarray, threshold: float) -> dict:
     """Calculate ranking and threshold-based classification metrics."""
-    predictions = probabilities >= threshold
-    scores = ranking_metrics(y, probabilities)
-    scores["Precision"] = precision_score(y, predictions, zero_division=0)
-    scores["Recall"] = recall_score(y, predictions, zero_division=0)
-    scores["F1"] = f1_score(y, predictions, zero_division=0)
-    return scores
+    return {**ranking_metrics(y, probabilities), **label_metrics(y, probabilities >= threshold)}
 
 
 def chronological_folds(data: pd.DataFrame) -> list:
@@ -126,11 +128,13 @@ def select_f1_threshold(labels: pd.Series, probabilities: np.ndarray) -> float:
     return float(thresholds[best_index])
 
 
-def load_evaluation_splits(include_identifiers: bool = False):
-    """Read the saved splits and optionally include validation identifiers."""
+def load_evaluation_splits(include_identifiers: bool = False, *, include_training_ids: bool = False):
+    """Read the saved splits and append requested validation and training identifiers."""
     columns = [*PREDICTOR_COLUMNS, TARGET_COLUMN, SPLIT_COLUMN]
     if include_identifiers:
         columns.extend(VALIDATION_ID_COLUMNS)
+    elif include_training_ids:
+        columns.append("SERIES_ID")
     filters = [(SPLIT_COLUMN, "in", ["Train", "Validation"])]
     data = pd.read_parquet(DATASET_PATH, columns=columns, filters=filters)
     predictors = data[list(PREDICTOR_COLUMNS)].apply(pd.to_numeric, errors="raise")
@@ -140,14 +144,17 @@ def load_evaluation_splits(include_identifiers: bool = False):
     y_train = data.loc[training, TARGET_COLUMN]
     X_validation = predictors.loc[validation]
     y_validation = data.loc[validation, TARGET_COLUMN]
+    splits = (X_train, y_train, X_validation, y_validation)
     if include_identifiers:
         identifiers = data.loc[validation, list(VALIDATION_ID_COLUMNS)]
         if identifiers.isna().any().any():
             raise ValueError("Validation SERIES_ID and REPORT_DATE must be non-null.")
         if identifiers.duplicated().any():
             raise ValueError("Validation SERIES_ID and REPORT_DATE pairs must be unique.")
-        return X_train, y_train, X_validation, y_validation, identifiers
-    return X_train, y_train, X_validation, y_validation
+        splits += (identifiers,)
+    if include_training_ids:
+        splits += (data.loc[training, "SERIES_ID"],)
+    return splits
 
 
 def select_training_threshold(pipeline: Pipeline, training_data: pd.DataFrame, folds: list) -> float:
