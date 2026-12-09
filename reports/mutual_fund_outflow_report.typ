@@ -7,6 +7,24 @@
 #import "@preview/cetz:0.5.2"
 #import "@preview/cetz-plot:0.1.4": plot, chart
 
+#let report-palette = (
+  blue: rgb("#0072B2"),
+  red: rgb("#D55E00"),
+  teal: rgb("#009E73"),
+  gold: rgb("#E69F00"),
+  slate-gray: rgb("#64748B"),
+  light-gray: rgb("#B8BEC6"),
+  purple: rgb("#8B5AA5"),
+)
+
+#let model-colors = (
+  logistic-regression: report-palette.blue,
+  decision-tree: report-palette.red,
+  random-forest: report-palette.teal,
+  historical-outflow: report-palette.slate-gray,
+  dummy: report-palette.light-gray,
+)
+
 #set page(numbering: "1")
 
 #show: ieee.with(
@@ -586,3 +604,664 @@ period encompassing different market environments.
 = References
 
 #bibliography("refs.bib", style: "ieee")
+
+#set page(columns: 1)
+
+= Figures — Draft
+
+#context counter(figure.where(kind: "draft-figure")).update(counter(figure.where(kind: image)).get().first())
+#set figure(kind: "draft-figure", supplement: [*Figure*], numbering: number => strong(str(number)))
+
+#figure(
+  {
+    let tuning-results(model, fields) = {
+      let data = csv("/results/tuning/" + model + "_cv.csv")
+      let header = data.first()
+      let columns = fields.map(field => header.position(value => value == field))
+      let ap-column = header.position(value => value == "average_precision")
+      let rows = data.slice(1)
+      let configuration(row) = columns.map(index => row.at(index))
+      let configs = rows.map(configuration).dedup()
+      configs.map(config => {
+        let scores = rows.filter(row => configuration(row) == config)
+          .map(row => float(row.at(ap-column)))
+        (config: config, ap: scores.sum() / scores.len())
+      }).sorted(key: row => row.ap).rev()
+    }
+
+    let lr = tuning-results("logistic_regression", ("regularization", "c", "clip_ratios", "class_weight"))
+    let dt = tuning-results("decision_tree", ("max_depth", "min_samples_leaf", "class_weight"))
+    let rf = tuning-results("random_forest", ("n_estimators", "max_depth", "min_samples_leaf", "max_features", "class_weight"))
+    let lr-best = lr.first()
+    let dt-best = dt.first()
+    let rf-best = rf.first()
+    let lr-l2 = lr.filter(row => row.config.at(0) == "L2" and row.config.at(3) == "balanced")
+    let dt-unweighted = dt.filter(row => row.config.at(2) == "None")
+    let promoted = rf.filter(row => int(row.config.first()) > 100).map(row => row.config.slice(1)).dedup()
+    let rf-promoted = rf.filter(row => row.config.slice(1) in promoted)
+
+    let leaf-styles = (
+      (report-palette.slate-gray, "dashed", "o"),
+      (report-palette.teal, "dotted", "square"),
+      (model-colors.decision-tree, "solid", "triangle"),
+      (report-palette.purple, "dash-dotted", 5),
+    )
+    let selected(point) = plot.add((point,), style: (stroke: none), mark: "diamond",
+      mark-size: .25, mark-style: (fill: report-palette.gold, stroke: .45pt + white))
+    let panel(title, x-label, ticks, x-range, rows, layers, log-scale: false, y-format: "float") = {
+      set text(size: 7pt)
+      let ap = rows.map(row => row.ap)
+      let span = calc.max(..ap) - calc.min(..ap)
+      let padding = span * .09
+      let unit = calc.pow(10, calc.floor(calc.log(span / 4)))
+      let tick-step = (1, 2, 2.5, 5, 10).find(step => step * unit >= span / 4) * unit
+      align(center)[
+        #text(size: 8pt, weight: "bold", title)
+        #v(2pt)
+        #cetz.canvas(length: 8mm, {
+          plot.plot(
+            size: (4.9, 3.35),
+            axis-style: "scientific-auto",
+            x-label: x-label, y-label: [Mean CV AP],
+            x-mode: if log-scale { "log" } else { "lin" },
+            x-min: x-range.first(), x-max: x-range.last(),
+            x-tick-step: none,
+            x-ticks: ticks.map(value => (value, [#value])),
+            y-min: calc.min(..ap) - padding, y-max: calc.max(..ap) + padding,
+            y-tick-step: tick-step, y-grid: true, y-decimals: 3, y-format: y-format,
+            legend: "south",
+            legend-style: (orientation: ltr, stroke: none, fill: none,
+              padding: 0, spacing: .12, item: (spacing: .14, preview: (width: .35, height: .25, margin: .07))),
+            layers,
+          )
+        })
+      ]
+    }
+
+    let c-values = lr-l2.map(row => float(row.config.at(1))).dedup().sorted()
+    let lr-layers = (
+      ("False", report-palette.slate-gray, "dashed", "square", [Clipping off]),
+      ("True", model-colors.logistic-regression, "solid", "o", [Clipping on]),
+    ).map(((setting, color, dash, mark, label)) => {
+        let coordinates = lr-l2.filter(row => row.config.at(2) == setting)
+          .map(row => (float(row.config.at(1)), row.ap)).sorted(key: point => point.first())
+        plot.add(coordinates, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
+          mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color), label: label)
+      }).flatten() + selected((float(lr-best.config.at(1)), lr-best.ap))
+
+    let depths = dt-unweighted.map(row => int(row.config.first())).dedup().sorted()
+    let leaves = dt-unweighted.map(row => int(row.config.at(1))).dedup().sorted()
+    let dt-layers = plot.add-legend([Minimum leaf size], preview: () => ()) + leaves.enumerate().map(((index, leaf)) => {
+      let coordinates = dt-unweighted.filter(row => int(row.config.at(1)) == leaf)
+        .map(row => (int(row.config.first()), row.ap)).sorted(key: point => point.first())
+      let (color, dash, mark) = leaf-styles.at(index)
+      plot.add(coordinates, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
+        mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color),
+        label: [#leaf])
+    }).flatten() + selected((int(dt-best.config.first()), dt-best.ap))
+
+    let tree-counts = rf-promoted.map(row => int(row.config.first())).dedup().sorted()
+    let rf-styles = (
+      (report-palette.blue, "solid", "o"),
+      (report-palette.red, "dashed", "square"),
+      (report-palette.teal, "dotted", "triangle"),
+    )
+    let rf-layers = plot.add-legend([Depth / max_features], preview: () => ())
+    rf-layers += promoted.enumerate().map(((index, structure)) => {
+      let coordinates = rf-promoted.filter(row => row.config.slice(1) == structure)
+        .map(row => (int(row.config.first()), row.ap)).sorted(key: point => point.first())
+      let (color, dash, mark) = rf-styles.at(index)
+      plot.add(coordinates, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
+        mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color),
+        label: [#(structure.first()) / #(structure.at(2))])
+    }).flatten() + selected((int(rf-best.config.first()), rf-best.ap))
+    let three-decimals(value) = {
+      let parts = str(calc.round(value, digits: 3)).split(".")
+      let fraction = parts.at(1, default: "")
+      [#(parts.first() + "." + fraction + "0" * (3 - fraction.len()))]
+    }
+
+    [#metadata(int(rf-best.config.first())) <draft-rf-selected-trees>]
+    grid(
+      columns: (1fr, 1fr, 1fr),
+      column-gutter: 4pt,
+      align: top,
+      panel([(a) Logistic Regression], [Regularization parameter $C$], c-values,
+        (c-values.first() / 1.4, c-values.last() * 1.4), lr-l2, lr-layers, log-scale: true),
+      panel([(b) Decision Tree], [Maximum depth], depths,
+        (depths.first() - .7, depths.last() + .7), dt-unweighted, dt-layers),
+      panel([(c) Random Forest], [Number of trees], tree-counts,
+        (tree-counts.first() - 12, tree-counts.last() + 12), rf-promoted, rf-layers, y-format: three-decimals),
+    )
+  },
+  caption: [
+    *Hyperparameter tuning results.* Mean average precision across four
+    chronological cross-validation folds. Clipping improves Logistic Regression
+    performance and reduces sensitivity to regularization strength. Decision
+    Tree benefits from moderate depth, while the selected Random Forest
+    configuration shows diminishing improvements as the number of trees
+    increases. Gold diamonds indicate the selected configurations.
+  ],
+) <fig:draft-tuning-panels>
+
+#figure(
+  {
+    let data = csv("/results/tuning/random_forest_tree_count_stability.csv")
+    let header = data.first()
+    let col(name) = header.position(field => field == name)
+    let changes = data.slice(1).filter(row => row.at(col("previous_n_estimators")) != "").map(row => (
+      fold: row.at(col("fold")),
+      seed: int(row.at(col("seed"))),
+      transition: (int(row.at(col("previous_n_estimators"))), int(row.at(col("n_estimators")))),
+      mean-change: float(row.at(col("mean_abs_probability_change"))),
+      p95-change: float(row.at(col("p95_abs_probability_change"))),
+    ))
+    let transitions = changes.map(row => row.transition).dedup().sorted(key: pair => pair.first())
+    let folds = changes.map(row => row.fold).dedup().sorted()
+    let seeds = changes.map(row => row.seed).dedup().sorted()
+    let seed-styles = (
+      (report-palette.blue, "o", "●"),
+      (report-palette.red, "square", "■"),
+      (report-palette.teal, "triangle", "▲"),
+    )
+
+    let stability-panel(title, y-label, field, tolerance, intervals) = {
+      set text(size: 7pt)
+      let maximum = calc.max(tolerance, ..changes.map(row => row.at(field)))
+      let y-ticks = range(intervals + 1).map(index => {
+        let value = index * tolerance / intervals
+        let digits = str(int(calc.round(1000 * value)))
+        (value, [0.#("0" * (3 - digits.len()) + digits)])
+      })
+      let x-ticks = transitions.enumerate().map(((index, (before, after))) => (index, [#before–#after]))
+      align(center)[
+        #text(size: 8pt, weight: "bold", title)
+        #v(2pt)
+        #cetz.canvas(length: 8mm, {
+          plot.plot(
+            size: (8.1, 3.1),
+            axis-style: "scientific-auto",
+            x-label: [Tree-count transition], y-label: box(width: 84pt, align(center, y-label)),
+            x-min: -.45, x-max: transitions.len() - .55,
+            x-tick-step: none, x-ticks: x-ticks,
+            y-min: 0, y-max: maximum * 1.10,
+            y-tick-step: none, y-ticks: y-ticks, y-grid: true,
+            legend: none,
+            {
+              plot.add(((-.45, tolerance), (transitions.len() - .55, tolerance)),
+                style: (stroke: (paint: report-palette.slate-gray, thickness: .85pt, dash: "dashed")))
+              for (index, seed) in seeds.enumerate() {
+                let (color, mark, _) = seed-styles.at(index)
+                let points = changes.filter(row => row.seed == seed).map(row => {
+                  let transition = transitions.position(pair => pair == row.transition)
+                  let fold = folds.position(name => name == row.fold)
+                  // Separate seed groups and offset folds slightly to reveal close points.
+                  (transition + (index - (seeds.len() - 1) / 2) * .22
+                    + (fold - (folds.len() - 1) / 2) * .042, row.at(field))
+                })
+                plot.add(points, style: (stroke: none), mark: mark, mark-size: .17,
+                  mark-style: (fill: color, stroke: .3pt + white))
+              }
+            },
+          )
+        })
+      ]
+    }
+
+    grid(
+      columns: (1fr, 1fr),
+      column-gutter: 12pt,
+      align: top,
+      stability-panel([(a) Mean absolute change], [Mean absolute \ probability change], "mean-change", .005, 5),
+      stability-panel([(b) 95th percentile absolute change], [95th percentile \ absolute probability change],
+        "p95-change", .020, 4),
+    )
+    v(3pt)
+    align(center, grid(
+      columns: (auto, auto, auto),
+      column-gutter: 14pt,
+      ..seeds.enumerate().map(((index, seed)) => {
+        let (color, _, symbol) = seed-styles.at(index)
+        text(size: 7pt)[#text(fill: color, symbol) Seed #seed]
+      }),
+    ))
+  },
+  caption: [
+    *Random Forest prediction stability.* Changes in predicted probabilities
+    as the number of trees increases. Each point represents one cross-validation
+    fold and random seed. Both probability-change measures remain below the
+    predefined tolerances, shown as dashed lines, for the final two transitions,
+    supporting the selection of #context { query(<draft-rf-selected-trees>).first().value } trees.
+  ],
+) <fig:draft-rf-stability>
+
+#figure(
+  {
+    let data = csv("/results/analysis/final_evaluation_metrics.csv")
+    let header = data.first()
+    let col(name) = header.position(field => field == name)
+    let splits = (("validation", [Validation], rgb("#80B9D9")), ("test", [Test], report-palette.blue))
+    let methods = (
+      ("random_forest", [Random Forest]),
+      ("decision_tree", [Decision Tree]),
+      ("logistic_regression", [Logistic Regression]),
+      ("historical_outflow", [Historical Outflow]),
+      ("dummy_classifier", [Dummy]),
+    )
+    let scores = methods.map(((model, label)) => (
+      label: label,
+      ap: splits.map(((split, _, _)) => float(data.slice(1).find(row =>
+        row.at(col("model")) == model and row.at(col("split")) == split
+      ).at(col("Average Precision")))),
+    ))
+    let tick-step = .05
+    let tick-count = calc.ceil(calc.max(.40, ..scores.map(row => row.ap).flatten()) / tick-step)
+    let ap-scale = 13.5 / (tick-count * tick-step)
+    let chart-top = scores.len() * .77
+    let format-ap(value, digits) = {
+      let parts = str(calc.round(value, digits: digits)).split(".")
+      let fraction = parts.at(1, default: "")
+      parts.first() + "." + fraction + "0" * (digits - fraction.len())
+    }
+
+    align(center, stack(
+      dir: ttb,
+      spacing: 3pt,
+      cetz.canvas(length: 8mm, {
+        import cetz.draw: *
+        for tick in range(tick-count + 1) {
+          let value = tick * tick-step
+          let x = value * ap-scale
+          line((x, 0), (x, chart-top), stroke: .45pt + report-palette.light-gray)
+          line((x, 0), (x, -.10), stroke: .55pt + black)
+          content((x, -.18), text(size: 7pt, format-ap(value, 2)), anchor: "north")
+        }
+        for (index, row) in scores.enumerate() {
+          let center = chart-top - (index + .5) * .77
+          content((-.23, center), text(size: 8pt, row.label), anchor: "east")
+          for (split-index, (_, _, color)) in splits.enumerate() {
+            let ap = row.ap.at(split-index)
+            let y = center + (.5 - split-index) * .29
+            rect((0, y - .135), (ap * ap-scale, y + .135),
+              fill: color, stroke: none)
+            content((ap * ap-scale + .13, y), text(size: 7pt, format-ap(ap, 3)), anchor: "west")
+          }
+        }
+        line((0, chart-top), (0, 0), (tick-count * tick-step * ap-scale, 0), stroke: .6pt + black)
+        content((tick-count * tick-step * ap-scale / 2, -.62),
+          text(size: 8pt, [Average precision (AP)]), anchor: "north")
+      }),
+      grid(
+        columns: (auto, auto),
+        column-gutter: 14pt,
+        ..splits.map(((_, label, color)) =>
+          text(size: 7pt)[#text(fill: color, "■") #label]),
+      ),
+    ))
+  },
+  caption: [
+    *Model performance on validation and test sets.* Random Forest achieves the
+    highest average precision on both datasets, while Logistic Regression
+    performs below the historical outflow baseline on the test set. Lighter
+    bars represent validation performance, and darker bars represent test
+    performance.
+  ],
+) <fig:draft-validation-test-ap>
+
+#figure(
+  {
+    let data = csv("/results/analysis/model_fit_diagnostics.csv")
+    let header = data.first()
+    let col(name) = header.position(field => field == name)
+    let cv = data.slice(1).filter(row => row.at(col("evaluation")) == "chronological_cv")
+    let series = (
+      ("train_ap", [Training AP], report-palette.blue, "solid", "o", "●"),
+      ("held_out_ap", [CV AP], report-palette.red, "dashed", "square", "■"),
+    )
+    let panels = (
+      ("logistic_regression", [(a) Logistic Regression], [Regularization parameter $C$], true),
+      ("decision_tree", [(b) Decision Tree], [Maximum depth], false),
+      ("random_forest", [(c) Random Forest], [Maximum depth], false),
+    ).map(((model, title, x-label, log-scale)) => {
+      let rows = cv.filter(row => row.at(col("model")) == model)
+      let values = rows.map(row => float(row.at(col("complexity_value")))).dedup().sorted()
+      let points = values.map(value => {
+        let matching = rows.filter(row => float(row.at(col("complexity_value"))) == value)
+        let means = series.map(item => {
+          let scores = matching.map(row => float(row.at(col(item.first()))))
+          scores.sum() / scores.len()
+        })
+        (x: value, means: means, selected: matching.any(row => row.at(col("is_selected")) == "True"))
+      })
+      (title: title, x-label: x-label, log-scale: log-scale, values: values, points: points)
+    })
+
+    let ap = panels.map(panel => panel.points.map(point => point.means).flatten()).flatten()
+    let tick-step = .05
+    let y-min = calc.floor(calc.min(..ap) / tick-step) * tick-step
+    let y-max = calc.ceil(calc.max(..ap) / tick-step) * tick-step
+
+    let complexity-panel(panel) = {
+      set text(size: 7pt)
+      let (first, last) = (panel.values.first(), panel.values.last())
+      let padding = (last - first) * .08
+      let x-range = if panel.log-scale { (first / 1.4, last * 1.4) } else { (first - padding, last + padding) }
+      let selected-points = panel.points.filter(point => point.selected)
+        .map(point => (point.x, point.means.last()))
+      align(center)[
+        #text(size: 8pt, weight: "bold", panel.title)
+        #v(2pt)
+        #cetz.canvas(length: 8mm, {
+          plot.plot(
+            size: (4.9, 3.35),
+            axis-style: "scientific-auto",
+            x-label: panel.x-label, y-label: [Mean AP],
+            x-mode: if panel.log-scale { "log" } else { "lin" },
+            x-min: x-range.first(), x-max: x-range.last(),
+            x-tick-step: none, x-ticks: panel.values.map(value => (value, [#value])),
+            y-min: y-min, y-max: y-max, y-tick-step: tick-step, y-grid: true,
+            legend: none,
+            {
+              for (index, (_, _, color, dash, mark, _)) in series.enumerate() {
+                let coords = panel.points.map(point => (point.x, point.means.at(index)))
+                plot.add(coords, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
+                  mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color))
+              }
+              plot.add(selected-points, style: (stroke: none), mark: "diamond", mark-size: .25,
+                mark-style: (fill: report-palette.gold, stroke: .45pt + white))
+            },
+          )
+        })
+      ]
+    }
+
+    grid(
+      columns: (1fr, 1fr, 1fr),
+      column-gutter: 4pt,
+      align: top,
+      ..panels.map(complexity-panel),
+    )
+    v(3pt)
+    align(center, grid(
+      columns: (auto, auto),
+      column-gutter: 14pt,
+      ..series.map(((_, label, color, _, _, symbol)) =>
+        text(size: 7pt)[#text(fill: color, symbol) #label]),
+    ))
+  },
+  caption: [
+    *Model complexity and generalization.* Mean training and held-out average
+    precision across four chronological cross-validation folds. Increasing tree
+    depth beyond the selected configurations widens the generalization gap
+    without improving mean held-out average precision, while Logistic Regression
+    maintains a small gap across both tested regularization strengths. Gold
+    diamonds indicate the selected configurations.
+  ],
+) <fig:draft-complexity-generalization>
+
+#{
+  let data = csv("/results/analysis/bias_variance_summary.csv")
+  let header = data.first()
+  let col(name) = header.position(field => field == name)
+  let rows = data.slice(1)
+  let repetitions = rows.map(row => int(row.at(col("n_repetitions")))).dedup()
+  assert.eq(repetitions.len(), 1)
+  let methods = (
+    ("logistic_regression", [Logistic Regression]),
+    ("decision_tree", [Decision Tree]),
+    ("random_forest", [Random Forest]),
+  )
+  let values = methods.map(((model, label)) => {
+    let row = rows.find(row => row.at(col("model")) == model)
+    (model: model, label: label,
+      bias: float(row.at(col("squared_bias_proxy"))),
+      variance: float(row.at(col("prediction_variance"))))
+  })
+  let tree-variance = values.find(row => row.model == "decision_tree").variance
+  let forest-variance = values.find(row => row.model == "random_forest").variance
+  let variance-reduction = (tree-variance - forest-variance) / tree-variance * 100
+  let bias-color = report-palette.blue
+  let variance-color = report-palette.red
+  let components = values.map(row => (row.bias, row.variance)).flatten()
+  let first-exponent = calc.floor(calc.log(calc.min(..components), base: 10))
+  let last-exponent = calc.ceil(calc.log(calc.max(..components), base: 10))
+  let chart-width = 13.5
+  let chart-top = values.len() * .76
+  let x(value) = chart-width * (calc.log(value, base: 10) - first-exponent) / (last-exponent - first-exponent)
+  let fixed-decimals(value, digits) = {
+    let digits-text = str(int(calc.round(value * calc.pow(10, digits))))
+    let padded = "0" * calc.max(0, digits + 1 - digits-text.len()) + digits-text
+    let split-at = padded.len() - digits
+    padded.slice(0, split-at) + "." + padded.slice(split-at)
+  }
+
+  [
+    #figure(
+      align(center, stack(
+        dir: ttb,
+        spacing: 3pt,
+        cetz.canvas(length: 8mm, {
+          import cetz.draw: *
+          for exponent in range(first-exponent, last-exponent + 1) {
+            let value = calc.pow(10, exponent)
+            let position = x(value)
+            let label = if exponent < 0 { fixed-decimals(value, -exponent) } else { str(int(value)) }
+            line((position, 0), (position, chart-top), stroke: .45pt + report-palette.light-gray)
+            line((position, 0), (position, -.10), stroke: .55pt + black)
+            content((position, -.18), text(size: 7pt, label), anchor: "north")
+          }
+          for (index, row) in values.enumerate() {
+            let y = chart-top - (index + .5) * .76
+            let bias-x = x(row.bias)
+            let variance-x = x(row.variance)
+            content((-.23, y), text(size: 8pt, row.label), anchor: "east")
+            line((variance-x, y), (bias-x, y), stroke: .6pt + report-palette.slate-gray)
+            circle((bias-x, y), radius: .10, fill: bias-color, stroke: none)
+            rect((variance-x - .09, y - .09), (variance-x + .09, y + .09), fill: variance-color, stroke: none)
+            content((bias-x, y + .16), text(size: 7pt, fixed-decimals(row.bias, 6)), anchor: "south")
+            content((variance-x, y + .16), text(size: 7pt, fixed-decimals(row.variance, 6)), anchor: "south")
+          }
+          line((0, chart-top), (0, 0), (chart-width, 0), stroke: .6pt + black)
+          content((chart-width / 2, -.62), text(size: 8pt, [Error component (log scale)]), anchor: "north")
+        }),
+        grid(
+          columns: (auto, auto),
+          column-gutter: 14pt,
+          text(size: 7pt)[#text(fill: bias-color, "●") Squared bias proxy],
+          text(size: 7pt)[#text(fill: variance-color, "■") Prediction variance],
+        ),
+      )),
+      caption: [
+        *Bias–variance analysis.* Squared bias proxy and prediction variance
+        across fund-level bootstrap repetitions, displayed on a common logarithmic
+        scale. Random Forest reduces prediction variance by
+        #fixed-decimals(variance-reduction, 1)% compared with Decision Tree while
+        maintaining a similar squared bias proxy. The squared bias proxy cannot
+        distinguish true squared bias from irreducible outcome noise.
+        #metadata(repetitions.first()) <draft-bootstrap-repetitions>
+      ],
+    ) <fig:draft-bias-variance>
+  ]
+}
+
+#figure(
+  {
+    let methods = (
+      ("logistic_regression", [(a) Logistic Regression], model-colors.logistic-regression),
+      ("decision_tree", [(b) Decision Tree], model-colors.decision-tree),
+      ("random_forest", [(c) Random Forest], model-colors.random-forest),
+    )
+    let feature-labels = (
+      net_outflow: [Net outflow],
+      quarterly_sales: [Quarterly sales],
+      quarterly_redemptions: [Quarterly redemptions],
+      quarterly_reinvestments: [Quarterly#linebreak()reinvestments],
+      outflow_rate_volatility_3q: [3-quarter outflow#linebreak()rate volatility],
+      current_outflow_rate: [Current outflow rate],
+      current_redemption_rate: [Current#linebreak()redemption rate],
+      NET_ASSETS: [Net assets],
+      prior_outflow_rate: [Prior outflow rate],
+      mean_outflow_rate_3q: [3-quarter mean#linebreak()outflow rate],
+      asset_growth_rate: [Asset growth rate],
+    )
+    let panels = methods.map(((model, title, color)) => {
+      let data = csv("/results/feature_importance/" + model + "_feature_importance.csv")
+      let header = data.first()
+      let col(name) = header.position(field => field == name)
+      let features = data.slice(1).map(row => {
+        let name = row.at(col("feature"))
+        (
+          label: feature-labels.at(name, default: [#(name.replace("_", " "))]),
+          mean: float(row.at(col("importance_mean"))),
+          sd: float(row.at(col("importance_std"))),
+        )
+      }).sorted(key: feature => -feature.mean).slice(0, 5)
+      (title: title, color: color, features: features)
+    })
+    let features = panels.map(panel => panel.features).flatten()
+    let tick-step = .02
+    let first-tick = calc.floor(calc.min(0, ..features.map(feature => feature.mean - feature.sd)) / tick-step)
+    let last-tick = calc.ceil(calc.max(..features.map(feature => feature.mean + feature.sd)) / tick-step)
+    let x-min = first-tick * tick-step
+    let x-max = last-tick * tick-step
+    let chart-width = 3.8
+    let x(value) = chart-width * (value - x-min) / (x-max - x-min)
+
+    let importance-panel(panel) = align(center)[
+      #text(size: 8pt, weight: "bold", panel.title)
+      #v(2pt)
+      #cetz.canvas(length: 8mm, {
+        import cetz.draw: *
+        let chart-top = panel.features.len() * .67
+        for tick in range(first-tick, last-tick + 1) {
+          let value = tick * tick-step
+          let position = x(value)
+          line((position, 0), (position, chart-top), stroke: .45pt + report-palette.light-gray)
+          line((position, 0), (position, -.10), stroke: .55pt + black)
+          content((position, -.18), text(size: 7pt, str(calc.round(value, digits: 2))), anchor: "north")
+        }
+        for (index, feature) in panel.features.enumerate() {
+          let y = chart-top - (index + .5) * .67
+          let low = x(feature.mean - feature.sd)
+          let high = x(feature.mean + feature.sd)
+          content((-.18, y), box(width: 67pt, align(right, {
+            set par(justify: false)
+            text(size: 7pt, feature.label)
+          })), anchor: "east")
+          rect((x(0), y - .20), (x(feature.mean), y + .20), fill: panel.color, stroke: none)
+          line((low, y), (high, y), stroke: .7pt + black)
+          for end in (low, high) {
+            line((end, y - .09), (end, y + .09), stroke: .7pt + black)
+          }
+        }
+        line((x(0), chart-top), (x(0), 0), stroke: .6pt + black)
+        line((0, 0), (chart-width, 0), stroke: .6pt + black)
+      })
+    ]
+
+    grid(
+      columns: (1fr, 1fr, 1fr),
+      column-gutter: 4pt,
+      align: top,
+      ..panels.map(importance-panel),
+    )
+    v(2pt)
+    align(center, text(size: 8pt, [Mean decrease in AP]))
+  },
+  caption: [
+    *Permutation feature importance.* Five most important predictors
+    for each model based on the mean decrease in validation average precision.
+    Recent outflow and redemption behavior are important across all three
+    models. Error bars represent one standard deviation across permutation repetitions.
+  ],
+) <fig:draft-permutation-importance>
+
+#figure(
+  {
+    let data = csv("/results/analysis/final_evaluation_metrics.csv")
+    let header = data.first()
+    let col(name) = header.position(field => field == name)
+    let test = data.slice(1).filter(row => row.at(col("split")) == "test")
+    let methods = (
+      ("logistic_regression", [(a) Logistic Regression]),
+      ("decision_tree", [(b) Decision Tree]),
+      ("random_forest", [(c) Random Forest]),
+    )
+    let classes = ([Positive], [Negative])
+    let cell-size = 1.55
+    let shade(rate) = color.mix((white, (1 - rate) * 100%), (report-palette.blue, rate * 100%))
+    let format-count(count) = {
+      let digits = str(count)
+      range(digits.len()).map(index => {
+        if index > 0 and calc.rem(digits.len() - index, 3) == 0 { "," }
+        digits.at(index)
+      }).join()
+    }
+
+    let matrix-panel(model, title) = {
+      let row = test.find(row => row.at(col("model")) == model)
+      let counts = (("tp", "fn"), ("fp", "tn"))
+        .map(fields => fields.map(field => int(row.at(col(field)))))
+      align(center, stack(
+        dir: ttb,
+        spacing: 3pt,
+        text(size: 8pt, weight: "bold", title),
+        cetz.canvas(length: 8mm, {
+          import cetz.draw: *
+          let matrix-top = 2 * cell-size
+          content((cell-size, matrix-top + .76), text(size: 7pt, [Predicted class]))
+          content((-1.78, cell-size), text(size: 7pt, [Actual class]), angle: 90deg)
+          for (index, label) in classes.enumerate() {
+            content(((index + .5) * cell-size, matrix-top + .28), text(size: 7pt, label))
+            content((-.13, (1.5 - index) * cell-size), text(size: 7pt, label), anchor: "east")
+          }
+          for (row-index, actual) in counts.enumerate() {
+            for (column-index, count) in actual.enumerate() {
+              let rate = count / actual.sum()
+              let percentage = int(calc.round(rate * 1000))
+              let whole = calc.floor(percentage / 10)
+              let tenth = percentage - 10 * whole
+              let x = column-index * cell-size
+              let y = (1 - row-index) * cell-size
+              let ink = if rate >= .78 { white } else { black }
+              rect((x, y), (x + cell-size, y + cell-size), fill: shade(rate),
+                stroke: .4pt + report-palette.light-gray)
+              content((x + cell-size / 2, y + cell-size / 2), align(center)[
+                #text(size: 9pt, fill: ink, weight: "bold", format-count(count))
+                #linebreak()
+                #text(size: 7pt, fill: ink)[#whole.#tenth%]
+              ])
+            }
+          }
+        }),
+      ))
+    }
+
+    grid(
+      columns: (1fr, 1fr, 1fr),
+      column-gutter: 4pt,
+      align: top,
+      ..methods.map(((model, title)) => matrix-panel(model, title)),
+    )
+    v(1pt)
+    align(center, cetz.canvas(length: 8mm, {
+      import cetz.draw: *
+      let width = 5.0
+      let steps = 50
+      for index in range(steps) {
+        rect((index * width / steps, 0), ((index + 1) * width / steps, .20),
+          fill: shade((index + .5) / steps), stroke: none)
+      }
+      rect((0, 0), (width, .20), fill: none, stroke: .45pt + report-palette.light-gray)
+      content((0, -.12), text(size: 7pt, [0%]), anchor: "north")
+      content((width, -.12), text(size: 7pt, [100%]), anchor: "north")
+      content((width / 2, -.12), text(size: 7pt, [Percentage within actual class]), anchor: "north")
+    }))
+  },
+  caption: [
+    *Test set confusion matrices.* Observation counts and percentages
+    normalized by actual class. Random Forest detects the largest proportion
+    of positive cases among the three trained models, at the cost of a higher
+    false positive rate.
+  ],
+) <fig:draft-test-confusion-matrices>
