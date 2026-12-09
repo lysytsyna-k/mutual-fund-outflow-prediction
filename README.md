@@ -38,6 +38,8 @@ python -m src.models.lr.train_logistic_regression
 
 Logistic Regression uses the included `results/tuning/logistic_regression_cv.csv`. To rerun tuning, use `python -m src.models.lr.tune_logistic_regression`.
 
+To run only the Random Forest tree-count stability experiment, use `python -m src.models.rf.tune_random_forest --stability`. It compares CV average precision and changes in predicted probabilities at 100, 200, 300, and 500 trees across four chronological training folds and three seeds. Results are saved in `results/tuning/random_forest_tree_count_stability.csv`.
+
 Each model command reports validation metrics and uses the same fitted pipeline to save record-level predictions in `results/predictions/` and permutation importance in `results/feature_importance/`. Decision Tree and Random Forest also save their validation metrics in `results/validation/`. Model tuning scripts save their CSVs in `results/tuning/`.
 
 ## Full workflow
