@@ -69,14 +69,16 @@ def ranking_metrics(y: pd.Series, probabilities: np.ndarray) -> dict:
     return {"Average Precision": average_precision_score(y, probabilities), "ROC-AUC": roc_auc_score(y, probabilities)}
 
 
+def label_metrics(y: pd.Series, predictions: np.ndarray) -> dict:
+    """Calculate metrics from predicted class labels."""
+    return {"Precision": precision_score(y, predictions, zero_division=0),
+            "Recall": recall_score(y, predictions, zero_division=0),
+            "F1": f1_score(y, predictions, zero_division=0)}
+
+
 def classification_metrics(y: pd.Series, probabilities: np.ndarray, threshold: float) -> dict:
     """Calculate ranking and threshold-based classification metrics."""
-    predictions = probabilities >= threshold
-    scores = ranking_metrics(y, probabilities)
-    scores["Precision"] = precision_score(y, predictions, zero_division=0)
-    scores["Recall"] = recall_score(y, predictions, zero_division=0)
-    scores["F1"] = f1_score(y, predictions, zero_division=0)
-    return scores
+    return {**ranking_metrics(y, probabilities), **label_metrics(y, probabilities >= threshold)}
 
 
 def chronological_folds(data: pd.DataFrame) -> list:
