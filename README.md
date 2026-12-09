@@ -40,6 +40,8 @@ Logistic Regression uses the included `results/tuning/logistic_regression_cv.csv
 
 To run only the Random Forest tree-count stability experiment, use `python -m src.models.rf.tune_random_forest --stability`. It compares CV average precision and changes in predicted probabilities at 100, 200, 300, and 500 trees across four chronological training folds and three seeds. Results are saved in `results/tuning/random_forest_tree_count_stability.csv`.
 
+Run `python -m src.analysis.bias_variance_analysis` to compare prediction variance, squared bias proxies, and average Brier scores for the three tuned models. The analysis uses paired fund-level bootstrap samples and the saved validation split. It writes final estimates to `results/analysis/bias_variance_summary.csv` and checkpoint changes to `results/analysis/bias_variance_convergence.csv`.
+
 Each model command reports validation metrics and uses the same fitted pipeline to save record-level predictions in `results/predictions/` and permutation importance in `results/feature_importance/`. Decision Tree and Random Forest also save their validation metrics in `results/validation/`. Model tuning scripts save their CSVs in `results/tuning/`.
 
 ## Full workflow
