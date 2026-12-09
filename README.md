@@ -44,6 +44,15 @@ Run `python -m src.analysis.bias_variance_analysis` to compare prediction varian
 
 Each model command reports validation metrics and uses the same fitted pipeline to save record-level predictions in `results/predictions/` and permutation importance in `results/feature_importance/`. Decision Tree and Random Forest also save their validation metrics in `results/validation/`. Model tuning scripts save their CSVs in `results/tuning/`.
 
+## Final held-out evaluation
+
+Run `python -m src.analysis.final_evaluation` to fit the selected models on the original training split and evaluate them alongside both baselines. The script opens the saved test split only after all 25 validation metrics match the saved results within an absolute tolerance of `1e-8`.
+
+The three tuned models use the thresholds saved with their validation predictions. Historical Outflow uses its saved training median and threshold. The Dummy Classifier uses its original prediction rule.
+
+- `results/analysis/final_evaluation_metrics.csv` contains validation and test metrics and confusion counts.
+- `results/predictions/final_test_predictions.csv` contains record-level test scores and predicted labels for all five methods.
+
 ## Full workflow
 
 1. Download N-PORT with `python src/data/download_hf_sec_nport.py`.
