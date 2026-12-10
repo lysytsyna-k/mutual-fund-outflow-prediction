@@ -365,197 +365,485 @@ outflows across funds of different sizes.
   ]
 }
 
-== Hyperparameter Tuning
+== Models and Preprocessing
 
-We tune Logistic Regression, Decision Tree, and Random Forest
-using four chronological cross-validation folds within the
-training period. We evaluate 32, 40, and 36 hyperparameter
-configurations, respectively, and select the configuration
-with the highest mean average precision across the folds.
+We use two baselines to evaluate whether the trained models provide meaningful improvements. The dummy classifier predicts the majority class and assigns a constant probability based on the training class prevalence. The historical outflow baseline uses the current outflow rate as a prediction score, with missing values replaced by the training median. This baseline allows us to assess whether the trained models improve upon predictions based solely on recent outflow behavior. We train three classification models: Logistic Regression, Decision Tree, and Random Forest. Logistic Regression provides a linear reference model, while Decision Tree captures nonlinear relationships and interactions between predictors. Random Forest combines multiple decision trees to improve generalization and reduce prediction variance.
 
-For Random Forest, we use a two-stage search to reduce
-computational cost. We first evaluate 30 randomly selected
-configurations using 100 trees. The three best-performing
-configurations are then evaluated using 200 and 300 trees,
-allowing us to investigate whether increasing the number
-of trees improves predictive performance.
+All three models use a shared preprocessing pipeline. Numerical predictors undergo median imputation and standardization, while reporting quarter is one-hot encoded. For Logistic Regression, we also evaluate optional clipping of financial ratios at the 0.5th and 99.5th percentiles to reduce the influence of extreme values. All preprocessing parameters are estimated exclusively from the corresponding training data and then applied to held-out observations.
 
-Random Forest achieved the highest mean average precision
-across the configurations evaluated. Even its lowest-scoring
-configuration (0.3153) outperformed the best configurations
-of Decision Tree (0.2814) and Logistic Regression (0.2568).
-Random Forest also exhibited less variation across the tested
-configurations. For Logistic Regression, configurations using
-ratio clipping consistently outperformed those without it,
-highlighting the importance of preprocessing. Increasing the
-number of trees from 100 to 300 improved the best Random
-Forest configuration's mean AP from 0.3321 to 0.3331,
-indicating diminishing returns from additional trees over
-the tested range.
+== Evaluation Metrics and Threshold Selection
 
-// Calculate mean CV average precision per configuration.
-#let mean-cv-ap(path, params) = {
-  let data = csv(path)
-  let header = data.first()
-  let rows = data.slice(1)
+#{
+  let metrics = csv("/results/analysis/final_evaluation_metrics.csv", row-type: dictionary)
+  let threshold(model) = float(metrics.find(
+    row => row.model == model and row.split == "validation",
+  ).threshold)
+  let format-threshold(value, digits) = {
+    let parts = str(calc.round(value, digits: digits)).split(".")
+    let fraction = parts.at(1, default: "")
+    parts.first() + "." + fraction + "0" * (digits - fraction.len())
+  }
 
-  let indices = params.map(p => header.position(c => c == p))
-  let ap-index = header.position(c => c == "average_precision")
-  let configs = rows.map(r => indices.map(i => r.at(i))).dedup()
+  [
+    Given the class imbalance in our dataset, accuracy alone would provide a misleading measure of model performance. We use average precision as our primary metric because it focuses on identifying rare positive events while accounting for the trade-off between precision and recall across different classification thresholds. We also report ROC-AUC to assess how well the models distinguish between positive and negative observations. Precision, recall, and F1-score measure classification performance at the selected thresholds.
 
-  configs.map(config => {
-    let matching = rows.filter(r =>
-      indices.map(i => r.at(i)) == config
-    )
-    let scores = matching.map(r => float(r.at(ap-index)))
-    scores.sum() / scores.len()
-  })
+    For each trained model, we select the classification threshold that maximizes F1-score using pooled out-of-fold predictions. The resulting probability thresholds are #format-threshold(threshold("logistic_regression"), 4) for Logistic Regression, #format-threshold(threshold("decision_tree"), 4) for Decision Tree, and #format-threshold(threshold("random_forest"), 4) for Random Forest. For the historical outflow baseline, we maximize F1-score using training scores directly, resulting in an outflow rate threshold of #format-threshold(100 * threshold("historical_outflow"), 2)%. All selected thresholds remain fixed during validation and test evaluation.
+  ]
 }
 
-// Load and aggregate tuning results.
-#let lr-ap = mean-cv-ap(
-  "/results/tuning/logistic_regression_cv.csv",
-  ("regularization", "c", "clip_ratios", "class_weight"),
+== Hyperparameter Tuning and Convergence
+
+#let tuning-fields = (
+  logistic_regression: ("regularization", "c", "clip_ratios", "class_weight"),
+  decision_tree: ("max_depth", "min_samples_leaf", "class_weight"),
+  random_forest: ("n_estimators", "max_depth", "min_samples_leaf", "max_features", "class_weight"),
 )
 
-#let dt-ap = mean-cv-ap(
-  "/results/tuning/decision_tree_cv.csv",
-  ("max_depth", "min_samples_leaf", "class_weight"),
+#let tuning-data = tuning-fields.keys().map(model => (
+  model, csv("/results/tuning/" + model + "_cv.csv", row-type: dictionary)
+)).to-dict()
+
+#let tuning-summaries = tuning-fields.pairs().map(((model, fields)) => {
+  let rows = tuning-data.at(model)
+  let configuration(row) = fields.map(field => row.at(field))
+  let configs = rows.map(configuration).dedup()
+  let ranked = configs.map(config => {
+    let scores = rows.filter(row => configuration(row) == config).map(row => float(row.average_precision))
+    (config: config, ap: scores.sum() / scores.len())
+  }).sorted(key: row => row.ap).rev()
+  (model, ranked)
+}).to-dict()
+
+#let tuning-lr = tuning-summaries.logistic_regression
+#let tuning-dt = tuning-summaries.decision_tree
+#let tuning-rf = tuning-summaries.random_forest
+#let tuning-rf-best = tuning-rf.first()
+#let tuning-tree-counts = tuning-rf.map(row => int(row.config.first())).dedup().sorted()
+#let tuning-promoted = tuning-rf.filter(
+  row => int(row.config.first()) > tuning-tree-counts.first()
+).map(row => row.config.slice(1)).dedup()
+#let tuning-stage-one = tuning-rf.filter(row => int(row.config.first()) == tuning-tree-counts.first())
+#let tuning-fit-count = tuning-data.values().map(rows => rows.len()).sum()
+#let tuning-fold-count = tuning-data.logistic_regression.map(row => row.fold).dedup().len()
+#let tuning-stability = csv("/results/tuning/random_forest_tree_count_stability.csv", row-type: dictionary)
+#let tuning-solver = csv("/results/analysis/model_fit_diagnostics.csv", row-type: dictionary).filter(
+  row => row.model == "logistic_regression",
 )
 
-#let rf-ap = mean-cv-ap(
-  "/results/tuning/random_forest_cv.csv",
-  ("n_estimators", "max_depth", "min_samples_leaf",
-   "max_features", "class_weight"),
-)
-
-// Calculate quantiles using linear interpolation.
-#let quantile(values, q) = {
-  let sorted = values.sorted()
-  let index = (sorted.len() - 1) * q
-  let lower = int(calc.floor(index))
-  let upper = int(calc.ceil(index))
-  let weight = index - lower
-
-  sorted.at(lower) * (1 - weight) + sorted.at(upper) * weight
+#let tuning-word(count) = (
+  "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+).at(count - 1, default: str(count))
+#let tuning-ap(value) = {
+  let parts = str(calc.round(value, digits: 4)).split(".")
+  let fraction = parts.at(1, default: "")
+  parts.first() + "." + fraction + "0" * (4 - fraction.len())
 }
 
-// Calculate five-number summaries.
-#let box-stats(values) = (
-  minimum: calc.min(..values),
-  q1: quantile(values, 0.25),
-  median: quantile(values, 0.5),
-  q3: quantile(values, 0.75),
-  maximum: calc.max(..values),
-)
+We use grid search for Logistic Regression and Decision Tree and a two-stage search for Random Forest to reduce computational cost. As summarized in @tab:draft-hyperparameter-search, we first evaluate #tuning-stage-one.len() randomly selected Random Forest configurations with #tuning-tree-counts.first() trees, then evaluate the #tuning-word(tuning-promoted.len()) best configurations with #tuning-tree-counts.slice(1).map(str).join(" and ") trees. Across all three models, we evaluate #tuning-summaries.values().map(rows => rows.len()).sum() configurations over #tuning-word(tuning-fold-count) chronological folds, resulting in #tuning-fit-count model fits. For each model, we select the configuration with the highest mean cross-validation average precision.
 
-#let lr-box = box-stats(lr-ap)
-#let dt-box = box-stats(dt-ap)
-#let rf-box = box-stats(rf-ap)
-
-// Generate box plot figure.
 #figure(
-  cetz.canvas({
-    import cetz.draw: *
-
-    let boxes = (lr-box, dt-box, rf-box)
-    let labels = (
-      [Logistic\ Regression],
-      [Decision\ Tree],
-      [Random\ Forest],
+  {
+    let methods = (
+      ("logistic_regression", [Logistic Regression]),
+      ("decision_tree", [Decision Tree]),
+      ("random_forest", [Random Forest]),
     )
-    let y(v) = (v - 0.20) / 0.15 * 4
-    let box-color = rgb("#6488b8")
-
-    // Gridlines and axes.
-    for tick in (0.20, 0.25, 0.30, 0.35) {
-      line((0, y(tick)), (5.4, y(tick)),
-        stroke: 0.3pt + luma(210))
-
-      content((-0.15, y(tick)),
-        text(size: 8pt, str(tick)), anchor: "east")
+    let labels = (
+      regularization: [Penalty type],
+      c: [$C$],
+      clip_ratios: [Ratio clipping],
+      class_weight: [Class weight],
+      n_estimators: [Number of trees],
+      max_depth: [Maximum depth],
+      min_samples_leaf: [Minimum leaf size],
+      max_features: [Maximum features],
+    )
+    let stability-max = calc.max(..tuning-stability.map(row => int(row.n_estimators)))
+    let numeric-fields = ("c", "n_estimators", "max_depth", "min_samples_leaf")
+    let display-value(field, value) = {
+      if field == "c" { str(float(value)) }
+      else if field == "clip_ratios" { if value == "True" { "On" } else { "Off" } }
+      else if field == "max_depth" and value == "None" { "Unlimited" }
+      else if field == "max_features" and value == "sqrt" { "Square root" }
+      else if field == "class_weight" and value == "balanced" { "Balanced" }
+      else { value }
     }
-
-    line((0, 4), (0, 0), (5.4, 0), stroke: 0.6pt)
-
-    // Box plots.
-    for (i, b) in boxes.enumerate() {
-      let x = 0.9 + i * 1.8
-
-      line((x, y(b.minimum)), (x, y(b.maximum)))
-
-      for v in (b.minimum, b.maximum) {
-        line((x - 0.2, y(v)), (x + 0.2, y(v)))
+    let levels(configs, index, field) = {
+      let values = configs.map(config => config.at(index)).dedup()
+      if field in numeric-fields {
+        let finite = values.filter(value => value != "None").sorted(key: float)
+        finite + values.filter(value => value == "None")
+      } else {
+        values.sorted()
       }
-
-      rect((x - 0.4, y(b.q1)), (x + 0.4, y(b.q3)),
-        fill: box-color.lighten(65%),
-        stroke: 0.7pt + box-color)
-
-      line((x - 0.4, y(b.median)),
-        (x + 0.4, y(b.median)))
-
-      content((x, -0.2),
-        text(size: 8pt, labels.at(i)), anchor: "north")
     }
 
-    content((-0.95, 2),
-        text(size: 8pt, [Mean Average Precision]),
-  angle: 90deg)
-  }),
+    table(
+      columns: (auto, auto, auto, auto),
+      align: left,
+      inset: (x: 7pt, y: 2.5pt),
+      stroke: none,
+      table.hline(),
+      table.header([*Model*], [*Hyperparameter*], [*Search space*], [*Selected value*]),
+      table.hline(stroke: .5pt),
+      ..methods.map(((model, title)) => {
+        let fields = tuning-fields.at(model)
+        let configs = tuning-summaries.at(model).map(row => row.config)
+        let selected = configs.first()
+        let forest = model == "random_forest"
+        let candidates = if forest { tuning-stage-one.map(row => row.config) } else { configs }
+        let strategy = if forest {
+          [Two-stage search#linebreak()#candidates.len() structures sampled#linebreak()
+           #configs.len() evaluated total]
+        } else {
+          [Grid search#linebreak()#configs.len() configurations]
+        }
+        (
+          table.cell(rowspan: fields.len(), align: left + horizon)[
+            #strong(title)#linebreak()#text(size: 7.5pt, strategy)
+          ],
+          ..fields.enumerate().map(((index, field)) => {
+            let search-space = if field == "n_estimators" {
+              [Stage 1 — #tuning-tree-counts.first() trees#linebreak()
+               Stage 2 — #tuning-tree-counts.slice(1).map(str).join(", ") trees (#tuning-promoted.len() promoted)#linebreak()
+               Stability check — up to #stability-max trees]
+            } else {
+              levels(candidates, index, field).map(value => display-value(field, value)).join(", ")
+            }
+            (labels.at(field), search-space, display-value(field, selected.at(index)))
+          }).flatten(),
+          table.hline(stroke: .5pt),
+        )
+      }).flatten(),
+    )
+  },
+  kind: table,
+  numbering: "I",
   caption: [
-    Mean cross-validation AP across tested hyperparameter
-    configurations. Boxes show interquartile ranges,
-    center lines show medians, and whiskers show minima
-    and maxima.
+    *Hyperparameter search spaces and selected configurations.* Configurations
+    were selected by maximizing mean average precision across chronological
+    cross-validation folds.
   ],
-) <fig-tuning>
+  scope: "parent",
+  placement: auto,
+) <tab:draft-hyperparameter-search>
+
+#{
+  let lr-best = tuning-lr.first()
+  let lr-unclipped = tuning-lr.find(row => row.config == (
+    lr-best.config.at(0), lr-best.config.at(1), "False", lr-best.config.at(3),
+  ))
+  let dt-best = tuning-dt.first()
+  let dt-matched = tuning-dt.filter(row =>
+    row.config.at(0) == dt-best.config.at(0) and row.config.at(2) == dt-best.config.at(2)
+  )
+  let dt-smallest-leaf = dt-matched.sorted(key: row => int(row.config.at(1))).first()
+  let rf-initial = tuning-stage-one.find(row => row.config.slice(1) == tuning-rf-best.config.slice(1))
+  [
+    For Logistic Regression, clipping has the largest effect on performance, increasing mean average precision from #tuning-ap(lr-unclipped.ap) to #tuning-ap(lr-best.ap) for the selected model settings (#ref(<fig:draft-tuning-panels>)a). Balanced class weights also improve performance, while increasing $C$ provides only a small improvement when clipping is enabled. For Decision Tree, the interaction between maximum depth and minimum leaf size is shown in #ref(<fig:draft-tuning-panels>)b. At depth #(dt-best.config.at(0)), increasing the minimum leaf size from #(dt-smallest-leaf.config.at(1)) to #(dt-best.config.at(1)) improves average precision from #tuning-ap(dt-smallest-leaf.ap) to #tuning-ap(dt-best.ap), while increasing depth beyond #(dt-best.config.at(0)) slightly reduces performance at a leaf size of #(dt-best.config.at(1)). Random Forest achieves the highest mean average precision among the tested configurations of all three models. However, the diminishing returns from adding more trees are evident in #ref(<fig:draft-tuning-panels>)c, where increasing the number of trees from #(rf-initial.config.first()) to #(tuning-rf-best.config.first()) improves average precision from #tuning-ap(rf-initial.ap) to #tuning-ap(tuning-rf-best.ap) for the selected configuration.
+  ]
+}
+
+#figure(
+  {
+    let lr = tuning-lr
+    let dt = tuning-dt
+    let rf = tuning-rf
+    let lr-best = lr.first()
+    let dt-best = dt.first()
+    let rf-best = tuning-rf-best
+    let lr-l2 = lr.filter(row => row.config.at(0) == "L2" and row.config.at(3) == "balanced")
+    let dt-unweighted = dt.filter(row => row.config.at(2) == "None")
+    let promoted = tuning-promoted
+    let rf-promoted = rf.filter(row => row.config.slice(1) in promoted)
+
+    let leaf-styles = (
+      (report-palette.slate-gray, "dashed", "o"),
+      (report-palette.teal, "dotted", "square"),
+      (model-colors.decision-tree, "solid", "triangle"),
+      (report-palette.purple, "dash-dotted", 5),
+    )
+    let selected(point) = plot.add((point,), style: (stroke: none), mark: "diamond",
+      mark-size: .25, mark-style: (fill: report-palette.gold, stroke: .45pt + white))
+    let panel(title, x-label, ticks, x-range, rows, layers, log-scale: false, y-format: "float") = {
+      set text(size: 7pt)
+      let ap = rows.map(row => row.ap)
+      let span = calc.max(..ap) - calc.min(..ap)
+      let padding = span * .09
+      let unit = calc.pow(10, calc.floor(calc.log(span / 4)))
+      let tick-step = (1, 2, 2.5, 5, 10).find(step => step * unit >= span / 4) * unit
+      align(center)[
+        #text(size: 8pt, weight: "bold", title)
+        #v(2pt)
+        #cetz.canvas(length: 8mm, {
+          plot.plot(
+            size: (4.9, 3.35),
+            axis-style: "scientific-auto",
+            x-label: x-label, y-label: [Mean CV AP],
+            x-mode: if log-scale { "log" } else { "lin" },
+            x-min: x-range.first(), x-max: x-range.last(),
+            x-tick-step: none,
+            x-ticks: ticks.map(value => (value, [#value])),
+            y-min: calc.min(..ap) - padding, y-max: calc.max(..ap) + padding,
+            y-tick-step: tick-step, y-grid: true, y-decimals: 3, y-format: y-format,
+            legend: "south",
+            legend-style: (orientation: ltr, stroke: none, fill: none,
+              padding: 0, spacing: .12, item: (spacing: .14, preview: (width: .35, height: .25, margin: .07))),
+            layers,
+          )
+        })
+      ]
+    }
+
+    let c-values = lr-l2.map(row => float(row.config.at(1))).dedup().sorted()
+    let lr-layers = (
+      ("False", report-palette.slate-gray, "dashed", "square", [Clipping off]),
+      ("True", model-colors.logistic-regression, "solid", "o", [Clipping on]),
+    ).map(((setting, color, dash, mark, label)) => {
+        let coordinates = lr-l2.filter(row => row.config.at(2) == setting)
+          .map(row => (float(row.config.at(1)), row.ap)).sorted(key: point => point.first())
+        plot.add(coordinates, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
+          mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color), label: label)
+      }).flatten() + selected((float(lr-best.config.at(1)), lr-best.ap))
+
+    let depths = dt-unweighted.map(row => int(row.config.first())).dedup().sorted()
+    let leaves = dt-unweighted.map(row => int(row.config.at(1))).dedup().sorted()
+    let dt-layers = plot.add-legend([Minimum leaf size], preview: () => ()) + leaves.enumerate().map(((index, leaf)) => {
+      let coordinates = dt-unweighted.filter(row => int(row.config.at(1)) == leaf)
+        .map(row => (int(row.config.first()), row.ap)).sorted(key: point => point.first())
+      let (color, dash, mark) = leaf-styles.at(index)
+      plot.add(coordinates, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
+        mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color),
+        label: [#leaf])
+    }).flatten() + selected((int(dt-best.config.first()), dt-best.ap))
+
+    let tree-counts = rf-promoted.map(row => int(row.config.first())).dedup().sorted()
+    let rf-styles = (
+      (report-palette.blue, "solid", "o"),
+      (report-palette.red, "dashed", "square"),
+      (report-palette.teal, "dotted", "triangle"),
+    )
+    let rf-layers = plot.add-legend([Depth / max_features], preview: () => ())
+    rf-layers += promoted.enumerate().map(((index, structure)) => {
+      let coordinates = rf-promoted.filter(row => row.config.slice(1) == structure)
+        .map(row => (int(row.config.first()), row.ap)).sorted(key: point => point.first())
+      let (color, dash, mark) = rf-styles.at(index)
+      plot.add(coordinates, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
+        mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color),
+        label: [#(structure.first()) / #(structure.at(2))])
+    }).flatten() + selected((int(rf-best.config.first()), rf-best.ap))
+    let three-decimals(value) = {
+      let parts = str(calc.round(value, digits: 3)).split(".")
+      let fraction = parts.at(1, default: "")
+      [#(parts.first() + "." + fraction + "0" * (3 - fraction.len()))]
+    }
+
+    grid(
+      columns: (1fr, 1fr, 1fr),
+      column-gutter: 4pt,
+      align: top,
+      panel([(a) Logistic Regression], [Regularization parameter $C$], c-values,
+        (c-values.first() / 1.4, c-values.last() * 1.4), lr-l2, lr-layers, log-scale: true),
+      panel([(b) Decision Tree], [Maximum depth], depths,
+        (depths.first() - .7, depths.last() + .7), dt-unweighted, dt-layers),
+      panel([(c) Random Forest], [Number of trees], tree-counts,
+        (tree-counts.first() - 12, tree-counts.last() + 12), rf-promoted, rf-layers, y-format: three-decimals),
+    )
+  },
+  caption: [
+    *Hyperparameter tuning results.* Mean average precision across four
+    chronological cross-validation folds. Clipping improves Logistic Regression
+    performance and reduces sensitivity to regularization strength. Decision
+    Tree benefits from moderate depth, while the selected Random Forest
+    configuration shows diminishing improvements as the number of trees
+    increases. Gold diamonds indicate the selected configurations.
+  ],
+  scope: "parent",
+  placement: auto,
+) <fig:draft-tuning-panels>
+
+#{
+  let final-trees = calc.max(..tuning-stability.map(row => int(row.n_estimators)))
+  let selected-trees = int(tuning-rf-best.config.first())
+  let mean-ap(tree-count) = {
+    let scores = tuning-stability.filter(row => int(row.n_estimators) == tree-count).map(
+      row => float(row.average_precision),
+    )
+    scores.sum() / scores.len()
+  }
+  let seeds = tuning-stability.map(row => row.seed).dedup()
+  let folds = tuning-stability.map(row => row.fold).dedup()
+  let max-iterations = calc.max(..tuning-solver.map(row => int(row.n_iter)))
+  let iteration-limit = calc.max(..tuning-solver.map(row => int(row.max_iter)))
+  [
+    To examine convergence, we record the number of iterations required by the Logistic Regression solver. All #tuning-word(tuning-solver.len()) diagnostic fits converge within #max-iterations iterations, well below the limit of #input-count(iteration-limit), without convergence warnings. For Random Forest, we extend the selected configuration to #final-trees trees using #tuning-word(seeds.len()) random seeds across the #tuning-word(folds.len()) chronological folds. Increasing the number of trees from #selected-trees to #final-trees improves mean average precision by only #tuning-ap(mean-ap(final-trees) - mean-ap(selected-trees)) across seeds. The small changes in predicted probabilities observed in @fig:draft-rf-stability remain within the predefined stability tolerances, supporting our choice of #selected-trees trees.
+  ]
+}
+
+#figure(
+  {
+    let changes = tuning-stability.filter(row => row.previous_n_estimators != "").map(row => (
+      fold: row.fold,
+      seed: int(row.seed),
+      transition: (int(row.previous_n_estimators), int(row.n_estimators)),
+      mean-change: float(row.mean_abs_probability_change),
+      p95-change: float(row.p95_abs_probability_change),
+    ))
+    let transitions = changes.map(row => row.transition).dedup().sorted(key: pair => pair.first())
+    let folds = changes.map(row => row.fold).dedup().sorted()
+    let seeds = changes.map(row => row.seed).dedup().sorted()
+    let seed-styles = (
+      (report-palette.blue, "o", "●"),
+      (report-palette.red, "square", "■"),
+      (report-palette.teal, "triangle", "▲"),
+    )
+
+    let stability-panel(title, field, tolerance, intervals, show-x-labels: false) = {
+      set text(size: 7pt)
+      let maximum = calc.max(tolerance, ..changes.map(row => row.at(field)))
+      let y-ticks = range(intervals + 1).map(index => {
+        let value = index * tolerance / intervals
+        let digits = str(int(calc.round(1000 * value)))
+        (value, [0.#("0" * (3 - digits.len()) + digits)])
+      })
+      let x-ticks = transitions.enumerate().map(((index, (before, after))) =>
+        (index, if show-x-labels { [#before–#after] } else { [] }))
+      align(center)[
+        #text(size: 8pt, weight: "bold", title)
+        #cetz.canvas(length: 8mm, {
+          plot.plot(
+            size: (8.6, 2.35),
+            axis-style: "scientific-auto",
+            x-label: if show-x-labels { [Tree-count transition] } else { none },
+            y-label: box(width: 57pt, align(center)[Absolute \ probability change]),
+            x-min: -.45, x-max: transitions.len() - .55,
+            x-tick-step: none, x-ticks: x-ticks,
+            y-min: 0, y-max: maximum * 1.10,
+            y-tick-step: none, y-ticks: y-ticks, y-grid: true,
+            legend: none,
+            {
+              plot.add(((-.45, tolerance), (transitions.len() - .55, tolerance)),
+                style: (stroke: (paint: report-palette.slate-gray, thickness: .85pt, dash: "dashed")))
+              for (index, seed) in seeds.enumerate() {
+                let (color, mark, _) = seed-styles.at(index)
+                let points = changes.filter(row => row.seed == seed).map(row => {
+                  let transition = transitions.position(pair => pair == row.transition)
+                  let fold = folds.position(name => name == row.fold)
+                  // Separate seed groups and offset folds slightly to reveal close points.
+                  (transition + (index - (seeds.len() - 1) / 2) * .22
+                    + (fold - (folds.len() - 1) / 2) * .042, row.at(field))
+                })
+                plot.add(points, style: (stroke: none), mark: mark, mark-size: .17,
+                  mark-style: (fill: color, stroke: .3pt + white))
+              }
+            },
+          )
+        })
+      ]
+    }
+
+    stack(
+      dir: ttb,
+      spacing: 3pt,
+      stability-panel([(a) Mean absolute change], "mean-change", .005, 5),
+      stability-panel([(b) 95th percentile absolute change], "p95-change", .020, 4, show-x-labels: true),
+    )
+    align(center, grid(
+      columns: (auto, auto, auto),
+      column-gutter: 14pt,
+      ..seeds.enumerate().map(((index, seed)) => {
+        let (color, _, symbol) = seed-styles.at(index)
+        text(size: 7pt)[#text(fill: color, symbol) Seed #seed]
+      }),
+    ))
+  },
+  caption: [
+    *Random Forest prediction stability.* Changes in predicted probabilities
+    as the number of trees increases. Each point represents one cross-validation
+    fold and random seed. Both probability-change measures remain below the
+    predefined tolerances, shown as dashed lines, for the final two transitions,
+    supporting the selection of #(tuning-rf-best.config.first()) trees.
+  ],
+) <fig:draft-rf-stability>
 
 == Predictive Performance
 
-#let models = (
-  ("Dummy", "baselines/dummy_classifier"),
-  ("Historical", "baselines/historical_outflow"),
-  ("Logistic Reg.", "validation/logistic_regression"),
-  ("Decision Tree", "validation/decision_tree"),
-  ("Random Forest", "validation/random_forest"),
-)
+#let performance-metrics = csv("/results/analysis/final_evaluation_metrics.csv", row-type: dictionary)
+#let performance-score(model, split, field) = float(performance-metrics.find(
+  row => row.model == model and row.split == split,
+).at(field))
+#let performance-decimals(value, digits) = {
+  let parts = str(calc.round(value, digits: digits)).split(".")
+  let fraction = parts.at(1, default: "")
+  parts.first() + "." + fraction + "0" * (digits - fraction.len())
+}
+#let forest-ap(split) = performance-score("random_forest", split, "Average Precision")
+#let forest-ap-gain(split) = {
+  let baseline = performance-score("historical_outflow", split, "Average Precision")
+  100 * (forest-ap(split) - baseline) / baseline
+}
 
-#let rows = models.map(((name, path)) => {
-  let scores = csv("/results/" + path + "_validation.csv").at(1)
-  (name,) + scores.map(v => str(calc.round(float(v), digits: 3)))
-}).flatten()
+The selected models are fitted on the full training dataset and evaluated on both validation and test sets without further tuning. As shown in @tab:draft-validation-test-metrics, all three trained models outperform both baselines across all reported metrics on the validation set. Random Forest achieves the highest average precision, ROC-AUC, and F1-score on both datasets. Its average precision of #performance-decimals(forest-ap("validation"), 4) on validation and #performance-decimals(forest-ap("test"), 4) on test represents improvements of #performance-decimals(forest-ap-gain("validation"), 1)% and #performance-decimals(forest-ap-gain("test"), 1)%, respectively, over the historical outflow baseline.
+
+From validation to test, average precision increases for Decision Tree and Random Forest, while Logistic Regression performs slightly worse and falls below the historical outflow baseline. Although ROC-AUC improves for all three models, their precision, recall, and F1-score decrease at the fixed classification thresholds. This indicates that improved ranking performance does not necessarily translate into better classification performance at a particular threshold.
 
 #figure(
-  table(
-    columns: (1fr, auto, auto, auto, auto, auto),
-    align: (left, center, center, center, center, center),
-    inset: 3pt,
-    stroke: none,
-    table.hline(),
-    table.header([*Model*], [*AP*], [*ROC-AUC*], [*Prec.*], [*Recall*], [*F1*]),
-    table.hline(),
-    ..rows,
-    table.hline(),
-  ),
-  caption: [Model performance on the validation set.],
-) <tab-performance>
+  {
+    let methods = (
+      ("dummy_classifier", [Dummy]),
+      ("historical_outflow", [Historical Outflow]),
+      ("logistic_regression", [Logistic Regression]),
+      ("decision_tree", [Decision Tree]),
+      ("random_forest", [Random Forest]),
+    )
+    let splits = (("validation", [Validation]), ("test", [Test]))
+    let metrics = (
+      ("Average Precision", [AP]),
+      ("ROC-AUC", [ROC-AUC]),
+      ("Precision", [Prec.]),
+      ("Recall", [Recall]),
+      ("F1", [F1]),
+    )
+    let results = methods.map(((model, model-label)) => (
+      label: model-label,
+      scores: splits.map(((split, _)) => {
+        metrics.map(((field, _)) => performance-score(model, split, field))
+      }),
+    ))
+    let best-by-split = splits.enumerate().map(((split-index, _)) =>
+      metrics.enumerate().map(((metric-index, _)) =>
+        calc.max(..results.map(result => result.scores.at(split-index).at(metric-index)))))
+    table(
+      columns: (auto, auto, auto, auto, auto, auto),
+      align: (left, right, right, right, right, right),
+      inset: (x: 3pt, y: 2pt),
+      stroke: none,
+      table.hline(),
+      table.header([*Model*], ..metrics.map(((_, label)) => strong(label))),
+      table.hline(stroke: .5pt),
+      ..splits.enumerate().map(((split-index, (_, label))) => (
+        table.cell(colspan: 6, align: left, strong(label)),
+        ..results.map(result => (
+          result.label,
+          ..result.scores.at(split-index).enumerate().map(((metric-index, value)) => {
+            let formatted = performance-decimals(value, 4)
+            if value == best-by-split.at(split-index).at(metric-index) { strong(formatted) }
+            else { formatted }
+          }),
+        )).flatten(),
+      )).join((table.hline(stroke: .35pt + report-palette.light-gray),)),
+      table.hline(),
+    )
+  },
+  kind: table,
+  numbering: "I",
+  caption: [
+    #set text(fill: black)
+    Model performance on validation and test sets. Bold values indicate the best performance for each metric within each dataset.
+  ],
+) <tab:draft-validation-test-metrics>
 
-As shown in @tab-performance, all three trained models
-outperformed both baselines across all reported metrics.
-Random Forest achieved the highest average precision
-(0.342), representing a 61.6% improvement over the
-historical outflow baseline. This suggests that incorporating
-additional fund characteristics and historical investor
-behavior provides predictive value beyond current outflow
-rates alone.
-
-Random Forest also achieved the highest recall (43.6%)
-while maintaining approximately the same precision as
-Decision Tree. However, even the best-performing model
-failed to identify more than half of the large-outflow
-cases at its selected classification threshold, highlighting
-the difficulty of predicting extreme investor withdrawals.
+On the test set, Decision Tree achieves the highest precision, while the historical outflow baseline achieves the highest recall. Despite its stronger overall performance, Random Forest identifies only #performance-decimals(100 * performance-score("random_forest", "test", "Recall"), 1)% of actual large-outflow events. All three trained models miss more than half of these events, highlighting the difficulty of predicting unusually large investor withdrawals.
 
 = Evidence of Meaningfulness
 
@@ -742,308 +1030,6 @@ period encompassing different market environments.
 
 #context counter(figure.where(kind: "draft-figure")).update(counter(figure.where(kind: image)).get().first())
 #set figure(kind: "draft-figure", supplement: [*Figure*], numbering: number => strong(str(number)))
-
-#let tuning-fields = (
-  logistic_regression: ("regularization", "c", "clip_ratios", "class_weight"),
-  decision_tree: ("max_depth", "min_samples_leaf", "class_weight"),
-  random_forest: ("n_estimators", "max_depth", "min_samples_leaf", "max_features", "class_weight"),
-)
-
-#let tuning-results(model) = {
-  let data = csv("/results/tuning/" + model + "_cv.csv")
-  let header = data.first()
-  let columns = tuning-fields.at(model).map(field => header.position(value => value == field))
-  let ap-column = header.position(value => value == "average_precision")
-  let rows = data.slice(1)
-  let configuration(row) = columns.map(index => row.at(index))
-  let configs = rows.map(configuration).dedup()
-  configs.map(config => {
-    let scores = rows.filter(row => configuration(row) == config)
-      .map(row => float(row.at(ap-column)))
-    (config: config, ap: scores.sum() / scores.len())
-  }).sorted(key: row => row.ap).rev()
-}
-
-#figure(
-  {
-    let lr = tuning-results("logistic_regression")
-    let dt = tuning-results("decision_tree")
-    let rf = tuning-results("random_forest")
-    let lr-best = lr.first()
-    let dt-best = dt.first()
-    let rf-best = rf.first()
-    let lr-l2 = lr.filter(row => row.config.at(0) == "L2" and row.config.at(3) == "balanced")
-    let dt-unweighted = dt.filter(row => row.config.at(2) == "None")
-    let promoted = rf.filter(row => int(row.config.first()) > 100).map(row => row.config.slice(1)).dedup()
-    let rf-promoted = rf.filter(row => row.config.slice(1) in promoted)
-
-    let leaf-styles = (
-      (report-palette.slate-gray, "dashed", "o"),
-      (report-palette.teal, "dotted", "square"),
-      (model-colors.decision-tree, "solid", "triangle"),
-      (report-palette.purple, "dash-dotted", 5),
-    )
-    let selected(point) = plot.add((point,), style: (stroke: none), mark: "diamond",
-      mark-size: .25, mark-style: (fill: report-palette.gold, stroke: .45pt + white))
-    let panel(title, x-label, ticks, x-range, rows, layers, log-scale: false, y-format: "float") = {
-      set text(size: 7pt)
-      let ap = rows.map(row => row.ap)
-      let span = calc.max(..ap) - calc.min(..ap)
-      let padding = span * .09
-      let unit = calc.pow(10, calc.floor(calc.log(span / 4)))
-      let tick-step = (1, 2, 2.5, 5, 10).find(step => step * unit >= span / 4) * unit
-      align(center)[
-        #text(size: 8pt, weight: "bold", title)
-        #v(2pt)
-        #cetz.canvas(length: 8mm, {
-          plot.plot(
-            size: (4.9, 3.35),
-            axis-style: "scientific-auto",
-            x-label: x-label, y-label: [Mean CV AP],
-            x-mode: if log-scale { "log" } else { "lin" },
-            x-min: x-range.first(), x-max: x-range.last(),
-            x-tick-step: none,
-            x-ticks: ticks.map(value => (value, [#value])),
-            y-min: calc.min(..ap) - padding, y-max: calc.max(..ap) + padding,
-            y-tick-step: tick-step, y-grid: true, y-decimals: 3, y-format: y-format,
-            legend: "south",
-            legend-style: (orientation: ltr, stroke: none, fill: none,
-              padding: 0, spacing: .12, item: (spacing: .14, preview: (width: .35, height: .25, margin: .07))),
-            layers,
-          )
-        })
-      ]
-    }
-
-    let c-values = lr-l2.map(row => float(row.config.at(1))).dedup().sorted()
-    let lr-layers = (
-      ("False", report-palette.slate-gray, "dashed", "square", [Clipping off]),
-      ("True", model-colors.logistic-regression, "solid", "o", [Clipping on]),
-    ).map(((setting, color, dash, mark, label)) => {
-        let coordinates = lr-l2.filter(row => row.config.at(2) == setting)
-          .map(row => (float(row.config.at(1)), row.ap)).sorted(key: point => point.first())
-        plot.add(coordinates, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
-          mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color), label: label)
-      }).flatten() + selected((float(lr-best.config.at(1)), lr-best.ap))
-
-    let depths = dt-unweighted.map(row => int(row.config.first())).dedup().sorted()
-    let leaves = dt-unweighted.map(row => int(row.config.at(1))).dedup().sorted()
-    let dt-layers = plot.add-legend([Minimum leaf size], preview: () => ()) + leaves.enumerate().map(((index, leaf)) => {
-      let coordinates = dt-unweighted.filter(row => int(row.config.at(1)) == leaf)
-        .map(row => (int(row.config.first()), row.ap)).sorted(key: point => point.first())
-      let (color, dash, mark) = leaf-styles.at(index)
-      plot.add(coordinates, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
-        mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color),
-        label: [#leaf])
-    }).flatten() + selected((int(dt-best.config.first()), dt-best.ap))
-
-    let tree-counts = rf-promoted.map(row => int(row.config.first())).dedup().sorted()
-    let rf-styles = (
-      (report-palette.blue, "solid", "o"),
-      (report-palette.red, "dashed", "square"),
-      (report-palette.teal, "dotted", "triangle"),
-    )
-    let rf-layers = plot.add-legend([Depth / max_features], preview: () => ())
-    rf-layers += promoted.enumerate().map(((index, structure)) => {
-      let coordinates = rf-promoted.filter(row => row.config.slice(1) == structure)
-        .map(row => (int(row.config.first()), row.ap)).sorted(key: point => point.first())
-      let (color, dash, mark) = rf-styles.at(index)
-      plot.add(coordinates, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
-        mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color),
-        label: [#(structure.first()) / #(structure.at(2))])
-    }).flatten() + selected((int(rf-best.config.first()), rf-best.ap))
-    let three-decimals(value) = {
-      let parts = str(calc.round(value, digits: 3)).split(".")
-      let fraction = parts.at(1, default: "")
-      [#(parts.first() + "." + fraction + "0" * (3 - fraction.len()))]
-    }
-
-    [#metadata(int(rf-best.config.first())) <draft-rf-selected-trees>]
-    grid(
-      columns: (1fr, 1fr, 1fr),
-      column-gutter: 4pt,
-      align: top,
-      panel([(a) Logistic Regression], [Regularization parameter $C$], c-values,
-        (c-values.first() / 1.4, c-values.last() * 1.4), lr-l2, lr-layers, log-scale: true),
-      panel([(b) Decision Tree], [Maximum depth], depths,
-        (depths.first() - .7, depths.last() + .7), dt-unweighted, dt-layers),
-      panel([(c) Random Forest], [Number of trees], tree-counts,
-        (tree-counts.first() - 12, tree-counts.last() + 12), rf-promoted, rf-layers, y-format: three-decimals),
-    )
-  },
-  caption: [
-    *Hyperparameter tuning results.* Mean average precision across four
-    chronological cross-validation folds. Clipping improves Logistic Regression
-    performance and reduces sensitivity to regularization strength. Decision
-    Tree benefits from moderate depth, while the selected Random Forest
-    configuration shows diminishing improvements as the number of trees
-    increases. Gold diamonds indicate the selected configurations.
-  ],
-) <fig:draft-tuning-panels>
-
-#figure(
-  {
-    let data = csv("/results/tuning/random_forest_tree_count_stability.csv")
-    let header = data.first()
-    let col(name) = header.position(field => field == name)
-    let changes = data.slice(1).filter(row => row.at(col("previous_n_estimators")) != "").map(row => (
-      fold: row.at(col("fold")),
-      seed: int(row.at(col("seed"))),
-      transition: (int(row.at(col("previous_n_estimators"))), int(row.at(col("n_estimators")))),
-      mean-change: float(row.at(col("mean_abs_probability_change"))),
-      p95-change: float(row.at(col("p95_abs_probability_change"))),
-    ))
-    let transitions = changes.map(row => row.transition).dedup().sorted(key: pair => pair.first())
-    let folds = changes.map(row => row.fold).dedup().sorted()
-    let seeds = changes.map(row => row.seed).dedup().sorted()
-    let seed-styles = (
-      (report-palette.blue, "o", "●"),
-      (report-palette.red, "square", "■"),
-      (report-palette.teal, "triangle", "▲"),
-    )
-
-    let stability-panel(title, y-label, field, tolerance, intervals) = {
-      set text(size: 7pt)
-      let maximum = calc.max(tolerance, ..changes.map(row => row.at(field)))
-      let y-ticks = range(intervals + 1).map(index => {
-        let value = index * tolerance / intervals
-        let digits = str(int(calc.round(1000 * value)))
-        (value, [0.#("0" * (3 - digits.len()) + digits)])
-      })
-      let x-ticks = transitions.enumerate().map(((index, (before, after))) => (index, [#before–#after]))
-      align(center)[
-        #text(size: 8pt, weight: "bold", title)
-        #v(2pt)
-        #cetz.canvas(length: 8mm, {
-          plot.plot(
-            size: (8.1, 3.1),
-            axis-style: "scientific-auto",
-            x-label: [Tree-count transition], y-label: box(width: 84pt, align(center, y-label)),
-            x-min: -.45, x-max: transitions.len() - .55,
-            x-tick-step: none, x-ticks: x-ticks,
-            y-min: 0, y-max: maximum * 1.10,
-            y-tick-step: none, y-ticks: y-ticks, y-grid: true,
-            legend: none,
-            {
-              plot.add(((-.45, tolerance), (transitions.len() - .55, tolerance)),
-                style: (stroke: (paint: report-palette.slate-gray, thickness: .85pt, dash: "dashed")))
-              for (index, seed) in seeds.enumerate() {
-                let (color, mark, _) = seed-styles.at(index)
-                let points = changes.filter(row => row.seed == seed).map(row => {
-                  let transition = transitions.position(pair => pair == row.transition)
-                  let fold = folds.position(name => name == row.fold)
-                  // Separate seed groups and offset folds slightly to reveal close points.
-                  (transition + (index - (seeds.len() - 1) / 2) * .22
-                    + (fold - (folds.len() - 1) / 2) * .042, row.at(field))
-                })
-                plot.add(points, style: (stroke: none), mark: mark, mark-size: .17,
-                  mark-style: (fill: color, stroke: .3pt + white))
-              }
-            },
-          )
-        })
-      ]
-    }
-
-    grid(
-      columns: (1fr, 1fr),
-      column-gutter: 12pt,
-      align: top,
-      stability-panel([(a) Mean absolute change], [Mean absolute \ probability change], "mean-change", .005, 5),
-      stability-panel([(b) 95th percentile absolute change], [95th percentile \ absolute probability change],
-        "p95-change", .020, 4),
-    )
-    v(3pt)
-    align(center, grid(
-      columns: (auto, auto, auto),
-      column-gutter: 14pt,
-      ..seeds.enumerate().map(((index, seed)) => {
-        let (color, _, symbol) = seed-styles.at(index)
-        text(size: 7pt)[#text(fill: color, symbol) Seed #seed]
-      }),
-    ))
-  },
-  caption: [
-    *Random Forest prediction stability.* Changes in predicted probabilities
-    as the number of trees increases. Each point represents one cross-validation
-    fold and random seed. Both probability-change measures remain below the
-    predefined tolerances, shown as dashed lines, for the final two transitions,
-    supporting the selection of #context { query(<draft-rf-selected-trees>).first().value } trees.
-  ],
-) <fig:draft-rf-stability>
-
-#figure(
-  {
-    let data = csv("/results/analysis/final_evaluation_metrics.csv")
-    let header = data.first()
-    let col(name) = header.position(field => field == name)
-    let splits = (("validation", [Validation], rgb("#80B9D9")), ("test", [Test], report-palette.blue))
-    let methods = (
-      ("random_forest", [Random Forest]),
-      ("decision_tree", [Decision Tree]),
-      ("logistic_regression", [Logistic Regression]),
-      ("historical_outflow", [Historical Outflow]),
-      ("dummy_classifier", [Dummy]),
-    )
-    let scores = methods.map(((model, label)) => (
-      label: label,
-      ap: splits.map(((split, _, _)) => float(data.slice(1).find(row =>
-        row.at(col("model")) == model and row.at(col("split")) == split
-      ).at(col("Average Precision")))),
-    ))
-    let tick-step = .05
-    let tick-count = calc.ceil(calc.max(.40, ..scores.map(row => row.ap).flatten()) / tick-step)
-    let ap-scale = 13.5 / (tick-count * tick-step)
-    let chart-top = scores.len() * .77
-    let format-ap(value, digits) = {
-      let parts = str(calc.round(value, digits: digits)).split(".")
-      let fraction = parts.at(1, default: "")
-      parts.first() + "." + fraction + "0" * (digits - fraction.len())
-    }
-
-    align(center, stack(
-      dir: ttb,
-      spacing: 3pt,
-      cetz.canvas(length: 8mm, {
-        import cetz.draw: *
-        for tick in range(tick-count + 1) {
-          let value = tick * tick-step
-          let x = value * ap-scale
-          line((x, 0), (x, chart-top), stroke: .45pt + report-palette.light-gray)
-          line((x, 0), (x, -.10), stroke: .55pt + black)
-          content((x, -.18), text(size: 7pt, format-ap(value, 2)), anchor: "north")
-        }
-        for (index, row) in scores.enumerate() {
-          let center = chart-top - (index + .5) * .77
-          content((-.23, center), text(size: 8pt, row.label), anchor: "east")
-          for (split-index, (_, _, color)) in splits.enumerate() {
-            let ap = row.ap.at(split-index)
-            let y = center + (.5 - split-index) * .29
-            rect((0, y - .135), (ap * ap-scale, y + .135),
-              fill: color, stroke: none)
-            content((ap * ap-scale + .13, y), text(size: 7pt, format-ap(ap, 3)), anchor: "west")
-          }
-        }
-        line((0, chart-top), (0, 0), (tick-count * tick-step * ap-scale, 0), stroke: .6pt + black)
-        content((tick-count * tick-step * ap-scale / 2, -.62),
-          text(size: 8pt, [Average precision (AP)]), anchor: "north")
-      }),
-      grid(
-        columns: (auto, auto),
-        column-gutter: 14pt,
-        ..splits.map(((_, label, color)) =>
-          text(size: 7pt)[#text(fill: color, "■") #label]),
-      ),
-    ))
-  },
-  caption: [
-    *Model performance on validation and test sets.* Random Forest achieves the
-    highest average precision on both datasets, while Logistic Regression
-    performs below the historical outflow baseline on the test set. Lighter
-    bars represent validation performance, and darker bars represent test
-    performance.
-  ],
-) <fig:draft-validation-test-ap>
 
 #figure(
   {
@@ -1406,170 +1392,6 @@ period encompassing different market environments.
 #pagebreak(weak: true)
 
 = Tables — Draft
-
-#figure(
-  {
-    let methods = (
-      ("logistic_regression", [Logistic Regression]),
-      ("decision_tree", [Decision Tree]),
-      ("random_forest", [Random Forest]),
-    )
-    let labels = (
-      regularization: [Penalty type],
-      c: [$C$],
-      clip_ratios: [Ratio clipping],
-      class_weight: [Class weight],
-      n_estimators: [Number of trees],
-      max_depth: [Maximum depth],
-      min_samples_leaf: [Minimum leaf size],
-      max_features: [Maximum features],
-    )
-    let stability = csv("/results/tuning/random_forest_tree_count_stability.csv")
-    let tree-column = stability.first().position(field => field == "n_estimators")
-    let stability-max = calc.max(..stability.slice(1).map(row => int(row.at(tree-column))))
-    let numeric-fields = ("c", "n_estimators", "max_depth", "min_samples_leaf")
-    let display-value(field, value) = {
-      if field == "c" { str(float(value)) }
-      else if field == "clip_ratios" { if value == "True" { "On" } else { "Off" } }
-      else if field == "max_depth" and value == "None" { "Unlimited" }
-      else if field == "max_features" and value == "sqrt" { "Square root" }
-      else if field == "class_weight" and value == "balanced" { "Balanced" }
-      else { value }
-    }
-    let levels(configs, index, field) = {
-      let values = configs.map(config => config.at(index)).dedup()
-      if field in numeric-fields {
-        let finite = values.filter(value => value != "None").sorted(key: float)
-        finite + values.filter(value => value == "None")
-      } else {
-        values.sorted()
-      }
-    }
-
-    table(
-      columns: (auto, auto, auto, auto),
-      align: left,
-      inset: (x: 7pt, y: 2.5pt),
-      stroke: none,
-      table.hline(),
-      table.header([*Model*], [*Hyperparameter*], [*Search space*], [*Selected value*]),
-      table.hline(stroke: .5pt),
-      ..methods.map(((model, title)) => {
-        let fields = tuning-fields.at(model)
-        let configs = tuning-results(model).map(row => row.config)
-        let selected = configs.first()
-        let forest = model == "random_forest"
-        let candidates = configs
-        let tree-counts = ()
-        let promoted-count = 0
-        if forest {
-          tree-counts = levels(configs, 0, "n_estimators")
-          candidates = configs.filter(config => config.first() == tree-counts.first())
-          promoted-count = configs.filter(config => config.first() != tree-counts.first())
-            .map(config => config.slice(1)).dedup().len()
-        }
-        let strategy = if forest {
-          [Two-stage search#linebreak()#candidates.len() structures sampled#linebreak()
-           #configs.len() evaluated total]
-        } else {
-          [Grid search#linebreak()#configs.len() configurations]
-        }
-        (
-          table.cell(rowspan: fields.len(), align: left + horizon)[
-            #strong(title)#linebreak()#text(size: 7.5pt, strategy)
-          ],
-          ..fields.enumerate().map(((index, field)) => {
-            let search-space = if field == "n_estimators" {
-              [Stage 1 — #tree-counts.first() trees#linebreak()
-               Stage 2 — #tree-counts.slice(1).join(", ") trees (#promoted-count promoted)#linebreak()
-               Stability check — up to #stability-max trees]
-            } else {
-              levels(candidates, index, field).map(value => display-value(field, value)).join(", ")
-            }
-            (labels.at(field), search-space, display-value(field, selected.at(index)))
-          }).flatten(),
-          table.hline(stroke: .5pt),
-        )
-      }).flatten(),
-    )
-  },
-  kind: table,
-  numbering: "I",
-  caption: [
-    *Hyperparameter search spaces and selected configurations.* Configurations
-    were selected by maximizing mean average precision across chronological
-    cross-validation folds.
-  ],
-) <tab:draft-hyperparameter-search>
-
-#figure(
-  {
-    let data = csv("/results/analysis/final_evaluation_metrics.csv")
-    let header = data.first()
-    let col(name) = header.position(field => field == name)
-    let rows = data.slice(1)
-    let methods = (
-      ("dummy_classifier", [Dummy]),
-      ("historical_outflow", [Historical Outflow]),
-      ("logistic_regression", [Logistic Regression]),
-      ("decision_tree", [Decision Tree]),
-      ("random_forest", [Random Forest]),
-    )
-    let splits = (("validation", [Validation]), ("test", [Test]))
-    let metrics = (
-      ("Average Precision", [Average precision]),
-      ("ROC-AUC", [ROC-AUC]),
-      ("Precision", [Precision]),
-      ("Recall", [Recall]),
-      ("F1", [F1-score]),
-    )
-    let results = methods.map(((model, model-label)) => (
-      label: model-label,
-      scores: splits.map(((split, _)) => {
-        let row = rows.find(row => row.at(col("model")) == model and row.at(col("split")) == split)
-        metrics.map(((field, _)) => float(row.at(col(field))))
-      }),
-    ))
-    let best-by-split = splits.enumerate().map(((split-index, _)) =>
-      metrics.enumerate().map(((metric-index, _)) =>
-        calc.max(..results.map(result => result.scores.at(split-index).at(metric-index)))))
-    let format-score(value) = {
-      let parts = str(calc.round(value, digits: 4)).split(".")
-      let fraction = parts.at(1, default: "")
-      parts.first() + "." + fraction + "0" * (4 - fraction.len())
-    }
-
-    table(
-      columns: (auto, auto, auto, auto, auto, auto, auto),
-      align: (left, left, right, right, right, right, right),
-      inset: (x: 7pt, y: 2.5pt),
-      stroke: none,
-      table.hline(),
-      table.header([*Model*], [*Dataset*], ..metrics.map(((_, label)) => strong(label))),
-      table.hline(stroke: .5pt),
-      ..results.map(result => (
-        table.cell(rowspan: splits.len(), align: left + horizon, result.label),
-        ..splits.enumerate().map(((split-index, (_, label))) => (
-          label,
-          ..result.scores.at(split-index).enumerate().map(((metric-index, value)) => {
-            let formatted = format-score(value)
-            if value == best-by-split.at(split-index).at(metric-index) { strong(formatted) }
-            else { formatted }
-          }),
-        )).flatten(),
-      )).join((table.hline(stroke: .35pt + report-palette.light-gray),)),
-      table.hline(),
-    )
-  },
-  kind: table,
-  numbering: "I",
-  caption: [
-    *Model performance on validation and test sets.* Random Forest achieves the
-    highest average precision, ROC-AUC, and F1-score on both datasets.
-    Bold values indicate the best
-    performance for each metric within each dataset.
-  ],
-) <tab:draft-validation-test-metrics>
 
 #let illustrative-rate(value) = {
   let parts = str(calc.round(100 * float(value), digits: 2)).split(".")
