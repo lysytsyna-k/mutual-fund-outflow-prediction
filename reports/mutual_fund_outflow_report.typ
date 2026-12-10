@@ -43,7 +43,7 @@
   "Maximillian Kildon",
 ))
 
-= Team Members and Github Link
+= Team Members and GitHub Link
 
 The team members are Kateryna Lysytsyna and Maximillian Kildon.
 
@@ -102,13 +102,13 @@ subsequent quarter.
   }
 
   [
-    We trained three models: Logistic Regression, Decision Tree, and Random Forest, and compared their performance against two baselines. Random Forest achieved the highest average precision on both the validation and test sets. Its average precision on the test set was #format-decimals(rf-test-ap, 3), which was #calc.round(rf-relative-improvement, digits: 0)% higher than that of the historical outflow baseline. However, all three trained models missed more than half of the actual large-outflow events on the test set at their selected classification thresholds.
+    We trained three models: Logistic Regression, Decision Tree, and Random Forest, and compared their performance against two baselines. Random Forest achieved the highest average precision (AP) on both the validation and test sets. Its test AP was #format-decimals(rf-test-ap, 3), a #calc.round(rf-relative-improvement, digits: 0)% improvement over the historical outflow baseline. However, all three trained models missed more than half of the actual large-outflow events on the test set at their selected classification thresholds.
   ]
 
   parbreak()
 
   [
-    We also examined how model complexity affects performance and which features are most useful for prediction. Increasing tree depth beyond the selected values in both tree-based models improved training performance but did not improve mean cross-validation average precision. Random Forest also had #format-decimals(rf-variance-reduction, 1)% lower prediction variance than Decision Tree in our bootstrap analysis. Among the most important predictors were recent redemptions and past outflow rates.
+    We also examined how model complexity affects performance and which features are most useful for prediction. Increasing tree depth beyond the selected values in both tree-based models improved training performance but did not improve mean cross-validation (CV) average precision. Random Forest also had #format-decimals(rf-variance-reduction, 1)% lower prediction variance than Decision Tree in our bootstrap analysis. Among the most important predictors were recent redemptions and past outflow rates.
   ]
 }
 
@@ -145,14 +145,14 @@ We identify individual funds using `SERIES_ID` and group filings by fund and rep
 We use N-CEN classifications to exclude ETFs, exchange-traded managed funds, other ineligible fund types, and funds with unknown or conflicting classifications. This reduces the dataset to #input-count(input-stats.at("eligible_record_count")) observations across #input-count(input-stats.at("eligible_series_count")) fund series.
 
 Quarterly sales, redemptions, and reinvestments are calculated by summing the three reported monthly values. Monthly redemptions are converted to absolute values before aggregation. Quarterly net outflow is calculated as redemptions minus sales and reinvestments.
-To construct the next-quarter outcome, we require the subsequent report to be between 60 and 120 days after the current report, with an available outflow rate. The current filing must also precede the subsequent report date. Historical predictors are restricted to financial information filed on or before the current filing date, including the information used to calculate their denominators.
+To construct the next-quarter outcome, we require the subsequent report to be between 60 and 120 days after the current report, with an available outflow rate. The current filing must also precede the subsequent report date. We define the prediction date as the filing date of the current report. Historical predictors are restricted to financial information filed on or before the current filing date, including the information used to calculate their denominators.
 
 == Feature Engineering and Modeling Dataset
 
 We construct #input-count(input-stats.at("feature_count")) predictors describing fund characteristics and historical investor behavior. These include fund size and asset growth, quarterly investor activity, current and prior outflow rates, rolling averages, outflow volatility, changes in flow rates, consecutive periods of net outflow, reporting quarter, and available reporting history.
 Some features require several consecutive reports and are therefore unavailable for observations with insufficient history. Overall, #(input-stats.at("missing_observation_percentage"))% of observations have at least one missing predictor. The three-quarter rolling mean and volatility features have the highest proportion of missing values, both at #(input-stats.at("maximum_feature_missingness"))%. Observations with missing values are retained and handled during model preprocessing.
 
-Of the #input-count(input-stats.at("eligible_record_count")) potential traditional mutual fund observations, #input-count(input-outcomes) satisfy the next-quarter outcome eligibility requirements. Observations are excluded if a subsequent report is missing, the reporting interval falls outside 60–120 days, the subsequent outflow rate cannot be calculated, or the current filing date is not earlier than the subsequent report date. An additional #input-count(input-boundary-exclusions) observations are removed to ensure outcome availability at the training and validation split boundaries. The final modeling dataset contains #input-count(input-observations) observations across #input-count(input-stats.at("final_series_count")) unique funds (@fig:dataset-construction).
+Of the #input-count(input-stats.at("eligible_record_count")) potential traditional mutual fund observations, #input-count(input-outcomes) satisfy the next-quarter outcome eligibility requirements. An additional #input-count(input-boundary-exclusions) observations are removed to ensure outcome availability at the training and validation split boundaries. The final modeling dataset contains #input-count(input-observations) observations across #input-count(input-stats.at("final_series_count")) unique funds (@fig:dataset-construction).
 
 One limitation is that fund eligibility is determined retrospectively using 2025 N-CEN filings. Additionally, selecting the latest filing version can make some historical values unavailable at earlier prediction dates, even when an original filing was available at that time.
 
@@ -257,9 +257,7 @@ One limitation is that fund eligibility is determined retrospectively using 2025
 
 = Problem
 
-The task is binary classification: for each eligible fund, we use historical
-information available at the prediction date to estimate whether the next
-reporting quarter will have an unusually large net investor outflow.
+The task is binary classification: for each eligible fund, we use current and historical financial information filed by the prediction date to estimate whether the next reporting quarter will have an unusually large net investor outflow.
 
 Let $R_(i,t)$ be total redemptions, $S_(i,t)$ sales,
 $I_(i,t)$ reinvestments, and $A_(i,t-1)$ the fund's net assets
@@ -369,7 +367,7 @@ outflows across funds of different sizes.
 
 We use two baselines to evaluate whether the trained models provide meaningful improvements. The dummy classifier predicts the majority class and assigns a constant probability based on the training class prevalence. The historical outflow baseline uses the current outflow rate as a prediction score, with missing values replaced by the training median. This baseline allows us to assess whether the trained models improve upon predictions based solely on recent outflow behavior. We train three classification models: Logistic Regression, Decision Tree, and Random Forest. Logistic Regression provides a linear reference model, while Decision Tree captures nonlinear relationships and interactions between predictors. Random Forest combines multiple decision trees to improve generalization and reduce prediction variance.
 
-All three models use a shared preprocessing pipeline. Numerical predictors undergo median imputation and standardization, while reporting quarter is one-hot encoded. For Logistic Regression, we also evaluate optional clipping of financial ratios at the 0.5th and 99.5th percentiles to reduce the influence of extreme values. All preprocessing parameters are estimated exclusively from the corresponding training data and then applied to held-out observations.
+All three models use a shared preprocessing pipeline. Numerical predictors undergo median imputation and standardization, while reporting quarter is one-hot encoded. For Logistic Regression, we also evaluate optional clipping of financial ratios at the 0.5th and 99.5th percentiles before imputation and standardization to reduce the influence of extreme values. All preprocessing parameters are estimated exclusively from the corresponding training data and then applied to held-out observations.
 
 == Evaluation Metrics and Threshold Selection
 
@@ -385,7 +383,7 @@ All three models use a shared preprocessing pipeline. Numerical predictors under
   }
 
   [
-    Given the class imbalance in our dataset, accuracy alone would provide a misleading measure of model performance. We use average precision as our primary metric because it focuses on identifying rare positive events while accounting for the trade-off between precision and recall across different classification thresholds. We also report ROC-AUC to assess how well the models distinguish between positive and negative observations. Precision, recall, and F1-score measure classification performance at the selected thresholds.
+    Given the class imbalance in our dataset, accuracy alone would provide a misleading measure of model performance. We use average precision as our primary metric because it focuses on identifying rare positive events while accounting for the trade-off between precision and recall across different classification thresholds. We also report the area under the receiver operating characteristic curve (ROC-AUC) to assess how well the models distinguish between positive and negative observations. Precision, recall, and F1-score measure classification performance at the selected thresholds.
 
     For each trained model, we select the classification threshold that maximizes F1-score using pooled out-of-fold predictions. The resulting probability thresholds are #format-threshold(threshold("logistic_regression"), 4) for Logistic Regression, #format-threshold(threshold("decision_tree"), 4) for Decision Tree, and #format-threshold(threshold("random_forest"), 4) for Random Forest. For the historical outflow baseline, we maximize F1-score using training scores directly, resulting in an outflow rate threshold of #format-threshold(100 * threshold("historical_outflow"), 2)%. All selected thresholds remain fixed during validation and test evaluation.
   ]
@@ -423,6 +421,9 @@ All three models use a shared preprocessing pipeline. Numerical predictors under
   row => int(row.config.first()) > tuning-tree-counts.first()
 ).map(row => row.config.slice(1)).dedup()
 #let tuning-stage-one = tuning-rf.filter(row => int(row.config.first()) == tuning-tree-counts.first())
+#let tuning-forest-space-size = tuning-fields.random_forest.slice(1).enumerate().fold(
+  1, (total, (index, _)) => total * tuning-stage-one.map(row => row.config.at(index + 1)).dedup().len(),
+)
 #let tuning-fit-count = tuning-data.values().map(rows => rows.len()).sum()
 #let tuning-fold-count = tuning-data.logistic_regression.map(row => row.fold).dedup().len()
 #let tuning-stability = csv("/results/tuning/random_forest_tree_count_stability.csv", row-type: dictionary)
@@ -440,7 +441,7 @@ All three models use a shared preprocessing pipeline. Numerical predictors under
   parts.first() + "." + fraction + "0" * (4 - fraction.len())
 }
 
-We use grid search for Logistic Regression and Decision Tree and a two-stage search for Random Forest to reduce computational cost. As summarized in @tab:draft-hyperparameter-search, we first evaluate #tuning-stage-one.len() randomly selected Random Forest configurations with #tuning-tree-counts.first() trees, then evaluate the #tuning-word(tuning-promoted.len()) best configurations with #tuning-tree-counts.slice(1).map(str).join(" and ") trees. Across all three models, we evaluate #tuning-summaries.values().map(rows => rows.len()).sum() configurations over #tuning-word(tuning-fold-count) chronological folds, resulting in #tuning-fit-count model fits. For each model, we select the configuration with the highest mean cross-validation average precision.
+We use grid search for Logistic Regression and Decision Tree and a two-stage search for Random Forest to reduce computational cost. We randomly sample #tuning-stage-one.len() of the #tuning-forest-space-size possible structural configurations and evaluate them with #tuning-tree-counts.first() trees, then evaluate the #tuning-word(tuning-promoted.len()) best configurations with #tuning-tree-counts.slice(1).map(str).join(" and ") trees (@tab:draft-hyperparameter-search). Across all three models, we evaluate #tuning-summaries.values().map(rows => rows.len()).sum() configurations over #tuning-word(tuning-fold-count) chronological folds, resulting in #tuning-fit-count model fits. For each model, we select the configuration with the highest mean cross-validation average precision.
 
 #figure(
   {
@@ -652,12 +653,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
     )
   },
   caption: [
-    *Hyperparameter tuning results.* Mean average precision across four
-    chronological cross-validation folds. Clipping improves Logistic Regression
-    performance and reduces sensitivity to regularization strength. Decision
-    Tree benefits from moderate depth, while the selected Random Forest
-    configuration shows diminishing improvements as the number of trees
-    increases. Gold diamonds indicate the selected configurations.
+    *Hyperparameter tuning results.* Mean average precision across four chronological cross-validation folds. Gold diamonds indicate the selected configurations. Each panel uses a different vertical scale.
   ],
   scope: "parent",
   placement: auto,
@@ -677,7 +673,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
   let max-iterations = calc.max(..tuning-solver.map(row => int(row.n_iter)))
   let iteration-limit = calc.max(..tuning-solver.map(row => int(row.max_iter)))
   [
-    All #tuning-word(tuning-solver.len()) Logistic Regression diagnostic fits converge within #max-iterations iterations without convergence warnings, suggesting that the limit of #input-count(iteration-limit) iterations is sufficient. To check whether Random Forest benefits from more trees, we increase the number of trees to #final-trees using #tuning-word(seeds.len()) random seeds across #tuning-word(folds.len()) chronological folds. Increasing from #selected-trees to #final-trees trees improves mean average precision by only #tuning-ap(mean-ap(final-trees) - mean-ap(selected-trees)) across seeds. Changes in predicted probabilities also remain below the predefined tolerances (@fig:draft-rf-stability), so we retain #selected-trees trees.
+    All #tuning-word(tuning-solver.len()) Logistic Regression diagnostic fits converge within #max-iterations iterations without convergence warnings, suggesting that the limit of #input-count(iteration-limit) iterations is sufficient. To check whether Random Forest benefits from more trees, we increase the number of trees to #final-trees using #tuning-word(seeds.len()) random seeds across #tuning-word(folds.len()) chronological folds. We consider the model stable if the absolute change in mean cross-validation average precision does not exceed 0.001 for each seed, and the mean and 95th percentile of absolute probability changes do not exceed 0.005 and 0.020, respectively, for each fold and seed. We require these conditions to hold for both the 200-to-300 and 300-to-500 tree transitions. Increasing from #selected-trees to #final-trees trees improves mean average precision by only #tuning-ap(mean-ap(final-trees) - mean-ap(selected-trees)) across seeds. Changes in predicted probabilities also remain below the predefined tolerances (@fig:draft-rf-stability), so we retain #selected-trees trees.
   ]
 }
 
@@ -784,7 +780,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
   100 * (forest-ap(split) - baseline) / baseline
 }
 
-The selected models are fitted on the full training dataset and evaluated on both validation and test sets without further tuning. As shown in @tab:draft-validation-test-metrics, all three trained models outperform both baselines across all reported metrics on the validation set. Random Forest achieves the highest average precision, ROC-AUC, and F1-score on both datasets. Its average precision of #performance-decimals(forest-ap("validation"), 4) on validation and #performance-decimals(forest-ap("test"), 4) on test represents improvements of #performance-decimals(forest-ap-gain("validation"), 1)% and #performance-decimals(forest-ap-gain("test"), 1)%, respectively, over the historical outflow baseline.
+The selected models are fitted on the training dataset only and evaluated on both validation and test sets without further tuning or retraining. All three trained models outperform both baselines on every reported validation metric (@tab:draft-validation-test-metrics). Random Forest achieves the highest average precision, ROC-AUC, and F1-score on both datasets. Its average precision of #performance-decimals(forest-ap("validation"), 4) on validation and #performance-decimals(forest-ap("test"), 4) on test represents improvements of #performance-decimals(forest-ap-gain("validation"), 1)% and #performance-decimals(forest-ap-gain("test"), 1)%, respectively, over the historical outflow baseline.
 
 Average precision increases from validation to test for Decision Tree and Random Forest, while Logistic Regression performs slightly worse and falls below the historical outflow baseline. All three models achieve higher ROC-AUC on the test set, while their precision, recall, and F1-score decrease at the selected classification thresholds.
 
@@ -844,7 +840,7 @@ Average precision increases from validation to test for Decision Tree and Random
   ],
 ) <tab:draft-validation-test-metrics>
 
-On the test set, Decision Tree achieves the highest precision, while the historical outflow baseline achieves the highest recall. Despite its stronger overall performance, Random Forest identifies only #performance-decimals(100 * performance-score("random_forest", "test", "Recall"), 1)% of actual large-outflow events. All three trained models miss more than half of these events, highlighting the difficulty of predicting unusually large investor withdrawals.
+On the test set, Decision Tree achieves the highest precision, while the historical outflow baseline achieves the highest recall. Despite its stronger overall performance, Random Forest identifies only #performance-decimals(100 * performance-score("random_forest", "test", "Recall"), 1)% of actual large-outflow events.
 
 = Evidence of Meaningfulness
 
@@ -938,12 +934,7 @@ Logistic Regression shows little difference between training and held-out perfor
     ))
   },
   caption: [
-    *Model complexity and generalization.* Mean training and held-out average
-    precision across #tuning-word(complexity-fold-count) chronological cross-validation folds. Increasing tree
-    depth beyond the selected configurations widens the generalization gap
-    without improving mean held-out average precision, while Logistic Regression
-    maintains a small gap across both tested regularization strengths. Gold
-    diamonds indicate the selected configurations.
+    *Model complexity and generalization.* Mean training and held-out average precision across #tuning-word(complexity-fold-count) chronological cross-validation folds. Gold diamonds indicate the selected configurations.
   ],
   scope: "parent",
   placement: auto,
@@ -988,9 +979,9 @@ Logistic Regression shows little difference between training and held-out perfor
   }
 
   [
-    A single training dataset is not sufficient to determine how much model predictions depend on the particular sample used for training. We therefore generate #(repetitions.first()) bootstrap samples by sampling funds with replacement from the training dataset. We train all three models on each sample and evaluate their predicted probabilities on the same validation set. We use the Brier score because it allows us to decompose the squared prediction error into variance and a squared bias proxy. Since the true event probabilities are unknown, we use observed outcomes instead. As a result, we cannot separate squared bias from irreducible outcome noise.
+    A single training dataset is not sufficient to determine how much model predictions depend on the particular sample used for training. We therefore generate #(repetitions.first()) bootstrap samples by sampling funds with replacement from the training dataset. All three models are fitted on the same bootstrap samples using their selected hyperparameter configurations. We evaluate their predicted probabilities on the same validation set. We use the Brier score because it allows us to decompose the squared prediction error into variance and a squared bias proxy. Since the true event probabilities are unknown, we use observed outcomes instead. As a result, we cannot separate squared bias from irreducible outcome noise.
 
-    The largest difference between Decision Tree and Random Forest is in prediction variance, which is #fixed-decimals(variance-reduction, 1)% lower for Random Forest (@fig:draft-bias-variance). Their squared bias proxies are nearly identical. Logistic Regression has low variance but a much higher squared bias proxy, possibly due in part to balanced class weights.
+    The largest difference between Decision Tree and Random Forest is in prediction variance, which is #fixed-decimals(variance-reduction, 1)% lower for Random Forest (@fig:draft-bias-variance). Their squared bias proxies are nearly identical. Since Decision Tree and Random Forest were tuned independently, this comparison does not isolate the effect of averaging trees. Logistic Regression has low variance but a much higher squared bias proxy, possibly due in part to balanced class weights.
 
     #figure(
       align(center, stack(
@@ -1048,7 +1039,7 @@ Logistic Regression shows little difference between training and held-out perfor
 
 We use permutation feature importance to examine the predictors contributing to each model's performance. Importance is measured as the mean decrease in average precision across ten random permutations of each feature on the validation set.
 
-Logistic Regression relies more on monetary flow amounts, with net outflow producing the largest decrease in average precision (#importance-score("logistic_regression", "net_outflow")). Decision Tree and Random Forest rely more on normalized flow rates (@fig:draft-permutation-importance). For Random Forest, current redemption and outflow rates have nearly equal importance scores of #importance-score("random_forest", "current_redemption_rate") and #importance-score("random_forest", "current_outflow_rate"), respectively. Prior outflow rate is also among the five most important predictors for both tree-based models. Net assets rank third for Decision Tree, while asset growth rate ranks third for Random Forest. Correlations between predictors may affect their individual importance scores.
+Monetary flow amounts rank highest for Logistic Regression, with net outflow producing the largest decrease in average precision (#importance-score("logistic_regression", "net_outflow")). Normalized flow rates rank highest for Decision Tree and Random Forest (@fig:draft-permutation-importance). For Random Forest, current redemption and outflow rates have nearly equal importance scores of #importance-score("random_forest", "current_redemption_rate") and #importance-score("random_forest", "current_outflow_rate"), respectively. Prior outflow rate is also among the five most important predictors for both tree-based models. Net assets rank third for Decision Tree, while asset growth rate ranks third for Random Forest. Correlations between predictors may affect their individual importance scores.
 
 #figure(
   {
@@ -1132,10 +1123,7 @@ Logistic Regression relies more on monetary flow amounts, with net outflow produ
     align(center, text(size: 8pt, [Mean decrease in AP]))
   },
   caption: [
-    *Permutation feature importance.* Five most important predictors
-    for each model based on the mean decrease in validation average precision.
-    Recent outflow and redemption behavior are important across all three
-    models. Error bars represent one standard deviation across permutation repetitions.
+    *Permutation feature importance.* Five most important predictors for each model based on the mean decrease in validation average precision. Error bars represent one standard deviation across permutation repetitions.
   ],
   scope: "parent",
   placement: auto,
@@ -1174,7 +1162,7 @@ Logistic Regression relies more on monetary flow amounts, with net outflow produ
 
 We compare the types of errors made by the three models and examine whether incorrectly classified observations share common characteristics. @fig:draft-test-confusion-matrices compares the classification errors on the test set. Logistic Regression produces the fewest false positives (#input-count(int(error-test.find(row => row.model == "logistic_regression").fp))) but misses #error-positives-missed("logistic_regression")% of actual large-outflow events. Random Forest reduces this proportion to #error-positives-missed("random_forest")%, although it produces more false positives (#input-count(int(error-test.find(row => row.model == "random_forest").fp))). Decision Tree falls between the two models in both types of errors.
 
-On the validation set, all three models misclassify #input-count(validation-shared-errors.len()) of the same observations, including #input-count(validation-shared-misses) actual large-outflow events. These account for #performance-decimals(100 * validation-shared-misses / validation-positive-count, 1)% of all positive cases in the validation set. Across the three models, false positives tend to have higher current and prior outflow rates than true negatives. For example, the median current outflow rate for Random Forest's false positives is #performance-decimals(100 * float(forest-current-outflow.FP), 2)%, compared with #(performance-decimals(100 * float(forest-current-outflow.TN), 2).replace("-", "−"))% for true negatives. False negatives generally have lower historical outflow rates than correctly identified positive cases. Large outflows without substantial preceding withdrawals appear to be particularly difficult to predict.
+On the validation set, all three models misclassify #input-count(validation-shared-errors.len()) of the same observations, including #input-count(validation-shared-misses) actual large-outflow events. These account for #performance-decimals(100 * validation-shared-misses / validation-positive-count, 1)% of all positive cases in the validation set. Across the three models, false positives tend to have higher current and prior outflow rates than true negatives. For example, the median current outflow rate for Random Forest's false positives is #performance-decimals(100 * float(forest-current-outflow.FP), 2)%, compared with #(performance-decimals(100 * float(forest-current-outflow.TN), 2).replace("-", "−"))% (a net inflow) for true negatives. False negatives generally have lower historical outflow rates than correctly identified positive cases. Large outflows without substantial preceding withdrawals appear harder to predict.
 
 We compare the proportion of missing values for each feature between false positives and true negatives, and between false negatives and true positives. The largest absolute difference across all three models is only #performance-decimals(100 * error-missing-difference, 1) percentage points. We find no clear pattern linking feature missingness to classification errors.
 
@@ -1297,32 +1285,39 @@ We select four actual large-outflow events from the validation set with differen
   kind: table,
   numbering: "I",
   caption: [
-    *Illustrative validation records with elevated next-quarter outflow.*
-    All four records have actual next-quarter outflow rates above the elevated outflow
+    *Illustrative validation records with large next-quarter outflows.*
+    All four records have actual next-quarter outflow rates above the large-outflow
     threshold of #illustrative-rate(training-threshold).
-    Checkmarks indicate that the model correctly predicted elevated outflow (true positive),
-    while crosses indicate that the model failed to predict elevated outflow (false negative).
+    Checkmarks indicate correctly predicted large outflows (true positives).
+    Crosses indicate missed large outflows (false negatives).
   ],
 ) <tab:draft-illustrative-validation-records>
 
-Observation A has high current outflow and redemption rates, and all three models correctly predict elevated outflow risk. Random Forest also identifies observation B despite a negative prior outflow rate. However, it misses observation C, which Logistic Regression correctly classifies. Observation D has a negative current outflow rate and a relatively low redemption rate, yet experiences a large outflow in the following quarter. None of the models identifies this event.
+Observation A has high current outflow and redemption rates, and all three models correctly predict a large outflow. Random Forest also identifies observation B despite net inflows in the prior reporting period. However, it misses observation C, which Logistic Regression correctly classifies. Observation D has net inflows in the current reporting period and the lowest current redemption rate of the four observations, yet experiences a large outflow in the following quarter. None of the models identifies this event.
 
 These records illustrate different classification outcomes but are not necessarily representative of their respective groups.
 
 = Conclusions
 
-Our main goal was to determine whether fund characteristics and historical investor flows can help predict unusually large outflows in the following quarter. We constructed a dataset from publicly available SEC filings and evaluated three classification models for predicting large mutual fund outflows in the following quarter. Random Forest achieved the highest average precision on both the validation and test sets, followed by Decision Tree and Logistic Regression. Although Logistic Regression showed little evidence of overfitting, it achieved lower average precision than the historical outflow baseline on the test set. Random Forest also had substantially lower prediction variance than Decision Tree. Recent redemption activity and historical outflow rates were among the most important predictors. However, all three models struggled to predict large outflows when previous quarters showed limited signs of outflow risk.
+Our main goal was to determine whether fund characteristics and historical investor flows can help predict unusually large outflows in the following quarter. We constructed a dataset from publicly available SEC filings and evaluated three classification models to address this question. Random Forest achieved the highest average precision on both the validation and test sets, followed by Decision Tree and Logistic Regression. Although Logistic Regression showed little evidence of overfitting, it achieved lower average precision than the historical outflow baseline on the test set. Random Forest also had substantially lower prediction variance than Decision Tree. Recent redemption activity and historical outflow rates were among the most important predictors. However, all three models struggled to predict large outflows when previous quarters showed limited signs of outflow risk.
 
 Our study is limited by the short historical period, the available fund characteristics, and the retrospective selection of filing versions and fund classifications. Future work could incorporate fund returns and broader market conditions as additional predictors, use a longer historical period, and reconstruct the dataset using only filing versions and fund classifications available at each prediction date.
 
+= Statement of Contributions
+
+*Kateryna Lysytsyna:* Project design and methodology, data collection and preparation, feature engineering, experimental design, implementation and evaluation of Dummy Classifier, Logistic Regression, Decision Tree, and Random Forest, hyperparameter tuning, model diagnostics, bias–variance analysis, final test evaluation, code refactoring and repository management, technical report development and finalization, and development of final figures and tables.
+
+*Maximillian Kildon:* Historical outflow baseline implementation, permutation feature importance, error analysis, initial report preparation, and preliminary visualizations.
+
 = AI Disclosure
 
-*Codex*, *ChatGPT* were used to assist with:
+Codex and ChatGPT were used to assist with:
+
 - Data retrieval
 - Grammar and clarity of the written text
-- Typst formatting and dynamic values extraction
-- Assistance with code optimization, minor bug fixes, and improvements, code refactoring
-- Help with project advice, such as methodology and model selection.
+- Typst formatting and dynamic extraction of numerical values
+- Code optimization, debugging, and refactoring
+- Technical guidance and feedback on methodology and model selection
 
 = References
 
