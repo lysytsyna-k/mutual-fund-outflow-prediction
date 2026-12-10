@@ -1,9 +1,10 @@
 """Analyze classification errors across tuned models using validation predictions."""
 
+import argparse
 from pathlib import Path
 
 import pandas as pd
-from src.models.common import VALIDATION_ID_COLUMNS
+from src.models.common import OUTCOME_COLUMN, VALIDATION_ID_COLUMNS
 from src.models.preprocessing import DATASET_PATH, SPLIT_COLUMN, TARGET_COLUMN
 
 
@@ -143,13 +144,55 @@ def compare_model_errors(model_results: dict) -> pd.DataFrame:
     return summary
 
 
-def main() -> None:
+def select_representative_records(predictions_by_model: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Select the first complete validation record in each illustrative group."""
+    identifiers = list(VALIDATION_ID_COLUMNS)
+    rate_columns = ["current_outflow_rate", "current_redemption_rate", "prior_outflow_rate", OUTCOME_COLUMN]
+    validation = pd.read_parquet(DATASET_PATH, columns=[*identifiers, *rate_columns],
+                                 filters=[(SPLIT_COLUMN, "==", "Validation")])
+    validation = index_validation_records(validation, "Validation dataset").reset_index(drop=True)
+
+    records = predictions_by_model["random_forest"][[*identifiers, "actual_label"]].copy()
+    models = ["logistic_regression", "decision_tree", "random_forest"]
+    label_columns = [f"{model}_predicted_label" for model in models]
+    for model, label_column in zip(models, label_columns):
+        records[label_column] = predictions_by_model[model]["predicted_label"]
+
+    positives = records.loc[records["actual_label"].eq(1)]
+    complete = (positives.merge(validation, on=identifiers, validate="one_to_one")
+                .dropna(subset=rate_columns + label_columns).sort_values(identifiers))
+    logistic_regression, decision_tree, random_forest = (complete[column].eq(1) for column in label_columns)
+    other_model_detects = logistic_regression | decision_tree
+    groups = [
+        ("A", "All three models detect elevated outflow", logistic_regression & decision_tree & random_forest),
+        ("B", "Only Random Forest detects elevated outflow", random_forest & ~other_model_detects),
+        ("C", "Random Forest misses elevated outflow while another model detects it",
+         ~random_forest & other_model_detects),
+        ("D", "All three models miss elevated outflow", ~random_forest & ~other_model_detects),
+    ]
+    selected = []
+    for case_id, description, mask in groups:
+        record = complete.loc[mask, [*identifiers, *rate_columns, "actual_label", *label_columns]].head(1).copy()
+        if record.empty:
+            raise ValueError(f"No complete validation record for case {case_id}.")
+        record.insert(0, "case_id", case_id)
+        record.insert(1, "group_description", description)
+        selected.append(record)
+    return pd.concat(selected, ignore_index=True)
+
+
+def main(representative_only: bool = False) -> None:
     """Run error analysis for the three tuned models."""
     models = ["random_forest", "decision_tree", "logistic_regression"]
     validation_labels = load_validation_labels()
     predictions_by_model = {model_name: load_predictions(model_name, validation_labels) for model_name in models}
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    representative_records = select_representative_records(predictions_by_model)
+    representative_records.to_csv(RESULTS_DIR / "representative_validation_records.csv", index=False)
+    print(representative_records.to_string(index=False))
+    if representative_only:
+        return
 
     error_summaries = []
     model_results = {}
@@ -174,4 +217,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--representative-only", action="store_true", help="Export only the illustrative records.")
+    main(representative_only=parser.parse_args().representative_only)

@@ -426,9 +426,10 @@ def _(Path, connection, feature_groups, mo):
 
 @app.function
 def export_dataset_splits():
-    """Export observed filing date ranges and class counts from the saved dataset."""
+    """Export split summaries and the training target threshold from the saved dataset."""
     from pathlib import Path
 
+    import duckdb
     import pandas as pd
 
     root = Path(__file__).resolve().parents[1]
@@ -440,6 +441,10 @@ def export_dataset_splits():
         filing_start=("FILING_DATE", "min"), filing_end=("FILING_DATE", "max"),
         observations=(target, "size"), positive_count=(target, "sum"),
     ).loc[["Train", "Validation", "Test"]]
+    with duckdb.connect(":memory:") as connection:
+        threshold = (connection.read_parquet(str(dataset)).filter("split = 'Train'")
+                     .aggregate("quantile_cont(next_net_outflow_rate, 0.90)").fetchall()[0][0])
+    summary.loc["Train", "training_outflow_threshold"] = threshold
     summary.to_csv(output, lineterminator="\n")
     return output
 

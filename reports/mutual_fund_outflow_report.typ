@@ -1496,3 +1496,66 @@ period encompassing different market environments.
     performance for each metric within each dataset.
   ],
 ) <tab:draft-validation-test-metrics>
+
+#let illustrative-rate(value) = {
+  let parts = str(calc.round(100 * float(value), digits: 2)).split(".")
+  let fraction = parts.at(1, default: "")
+  parts.first() + "." + fraction + "0" * (2 - fraction.len()) + "%"
+}
+
+#figure(
+  {
+    let data = csv("/results/error_analysis/representative_validation_records.csv")
+    let header = data.first()
+    let col(name) = header.position(field => field == name)
+    let records = data.slice(1).sorted(key: row => row.at(col("case_id")))
+    let fields = (
+      ("SERIES_ID", [Fund series identifier]),
+      ("REPORT_DATE", [Report date]),
+      ("current_outflow_rate", [Current outflow rate]),
+      ("current_redemption_rate", [Current redemption rate]),
+      ("prior_outflow_rate", [Prior outflow rate]),
+      ("next_net_outflow_rate", [Actual next-quarter outflow rate]),
+      ("logistic_regression_predicted_label", [Logistic Regression prediction]),
+      ("decision_tree_predicted_label", [Decision Tree prediction]),
+      ("random_forest_predicted_label", [Random Forest prediction]),
+    )
+    let display(field, row) = {
+      let value = row.at(col(field))
+      if field.ends-with("_rate") {
+        illustrative-rate(value)
+      } else if field.ends-with("_predicted_label") {
+        if value == row.at(col("actual_label")) { sym.checkmark } else { sym.times }
+      } else {
+        value
+      }
+    }
+
+    table(
+      columns: (auto, auto, auto, auto, auto),
+      align: (left, center, center, center, center),
+      inset: (x: 7pt, y: 2.5pt),
+      stroke: none,
+      table.hline(),
+      table.header([], ..records.map(row => strong[Case #row.at(col("case_id"))])),
+      table.hline(stroke: .5pt),
+      ..fields.map(((field, label)) => {
+        let cells = (label, ..records.map(row => display(field, row)))
+        if field == "next_net_outflow_rate" { cells.map(strong) } else { cells }
+      }).flatten(),
+      table.hline(),
+    )
+  },
+  kind: table,
+  numbering: "I",
+  caption: [
+    #let splits = csv("dataset_splits.csv")
+    #let threshold-col = splits.first().position(field => field == "training_outflow_threshold")
+    #let training = splits.slice(1).find(row => row.first() == "Train")
+    *Illustrative validation records with elevated next-quarter outflow.*
+    All four records have actual next-quarter outflow rates above the elevated outflow
+    threshold of #illustrative-rate(training.at(threshold-col)).
+    Checkmarks indicate that the model correctly predicted elevated outflow (true positive),
+    while crosses indicate that the model failed to predict elevated outflow (false negative).
+  ],
+) <tab:draft-illustrative-validation-records>
