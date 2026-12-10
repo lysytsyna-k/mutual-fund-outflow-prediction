@@ -33,23 +33,32 @@
     (
       name: "Kateryna Lysytsyna and Maximillian Kildon",
       department: [CS6220 Data Mining, Northeastern University],
+      location: [
+        #let repository = "https://github.com/lysytsyna-k/mutual-fund-outflow-prediction"
+        #let results = repository + "/tree/main/results"
+        #link(repository)[*GitHub Repository* · #repository] \
+        #link(results)[*Supporting Results* · #results]
+      ],
     ),
   ),
   bibliography: none,
 )
 
+#set text(size: 11pt)
+#set par(spacing: 0.45em)
+#set figure(gap: 5pt)
+#show figure: set block(spacing: 10pt)
+#show figure: set place(clearance: 10pt)
+#show <tab:draft-hyperparameter-search>: set place(clearance: 20pt)
+#show heading.where(level: 1): it => {
+  show smallcaps: set text(weight: "bold")
+  it
+}
+
 #set document(author: (
   "Kateryna Lysytsyna",
   "Maximillian Kildon",
 ))
-
-= Team Members and GitHub Link
-
-The team members are Kateryna Lysytsyna and Maximillian Kildon.
-
-GitHub Repository:
-#link("https://github.com/lysytsyna-k/mutual-fund-outflow-prediction")
-[mutual-fund-outflow-prediction]
 
 = Project Overview
 
@@ -102,7 +111,7 @@ subsequent quarter.
   }
 
   [
-    We trained three models: Logistic Regression, Decision Tree, and Random Forest, and compared their performance against two baselines. Random Forest achieved the highest average precision (AP) on both the validation and test sets. Its test AP was #format-decimals(rf-test-ap, 3), a #calc.round(rf-relative-improvement, digits: 0)% improvement over the historical outflow baseline. However, all three trained models missed more than half of the actual large-outflow events on the test set at their selected classification thresholds.
+    We trained three models: Logistic Regression, Decision Tree, and Random Forest, and compared their performance against two baselines. Random Forest achieved the highest _average precision_ (AP) on both the validation and test sets. Its test AP was #format-decimals(rf-test-ap, 3), a #calc.round(rf-relative-improvement, digits: 0)% improvement over the historical outflow baseline. However, all three trained models missed more than half of the actual large-outflow events on the test set at their selected classification thresholds.
   ]
 
   parbreak()
@@ -139,13 +148,60 @@ We join these tables using `ACCESSION_NUMBER`, which identifies an SEC submissio
 We also use SEC Form N-CEN filings @sec_ncen from 2025 to identify traditional mutual funds. The extracted classification dataset contains #input-count(input-stats.at("ncen_record_count")) records covering #input-count(input-stats.at("ncen_series_count")) distinct fund series. We link this information to N-PORT using `SERIES_ID`.
 @tab:sample-records shows examples of N-PORT records before filtering and feature engineering.
 
+#let sample-records = csv("sample_records.csv").slice(1)
+
+#let format-money(value) = {
+  let amount = float(value)
+  let magnitude = if amount < 0 { -amount } else { amount }
+  if amount == 0 {
+    [\$0.00M]
+  } else {
+    let scale = if magnitude >= 1e9 { 1e9 } else { 1e6 }
+    let suffix = if magnitude >= 1e9 { "B" } else { "M" }
+    [\$#calc.round(amount / scale, digits: 2)#suffix]
+  }
+}
+
+#figure(
+  table(
+    columns: (3.4fr, 1.2fr, 1.1fr, 1.25fr, 1.45fr, 1.75fr),
+    align: (left, center, right, right, right, right),
+    inset: (x: 3pt, y: 3pt),
+    stroke: none,
+    table.hline(),
+    table.header(
+      text(size: 8.5pt, hyphenate: false)[*Fund / series name*],
+      text(size: 8.5pt, hyphenate: false)[*Report date*],
+      text(size: 8.5pt, hyphenate: false)[*Net assets*],
+      text(size: 8.5pt, hyphenate: false)[*Sales*],
+      text(size: 8.5pt, hyphenate: false)[*Redemptions*],
+      text(size: 8.5pt, hyphenate: false)[*Reinvestments*],
+    ),
+    table.hline(stroke: 0.5pt),
+    ..sample-records.map(row => (
+      text(size: 8.5pt, hyphenate: false)[#row.at(0)],
+      text(size: 8.5pt)[#row.at(1)],
+      text(size: 8.5pt)[#format-money(row.at(2))],
+      text(size: 8.5pt)[#format-money(row.at(3))],
+      text(size: 8.5pt)[#format-money(row.at(4))],
+      text(size: 8.5pt)[#format-money(row.at(5))],
+    )).flatten(),
+    table.hline(),
+  ),
+  caption: [
+    *Sample N-PORT records before filtering.* Monetary values are shown in millions or billions of U.S. dollars.
+  ],
+  placement: bottom,
+  scope: "parent",
+) <tab:sample-records>
+
 == Data Preparation
 
 We identify individual funds using `SERIES_ID` and group filings by fund and report date. When multiple filings exist for the same report date, we retain the latest usable filing, including amendments. After resolving repeated filings and removing records with invalid identifiers or report dates, #input-count(input-stats.at("finalized_record_count")) observations remain.
 We use N-CEN classifications to exclude ETFs, exchange-traded managed funds, other ineligible fund types, and funds with unknown or conflicting classifications. This reduces the dataset to #input-count(input-stats.at("eligible_record_count")) observations across #input-count(input-stats.at("eligible_series_count")) fund series.
 
 Quarterly sales, redemptions, and reinvestments are calculated by summing the three reported monthly values. Monthly redemptions are converted to absolute values before aggregation. Quarterly net outflow is calculated as redemptions minus sales and reinvestments.
-To construct the next-quarter outcome, we require the subsequent report to be between 60 and 120 days after the current report, with an available outflow rate. The current filing must also precede the subsequent report date. We define the prediction date as the filing date of the current report. Historical predictors are restricted to financial information filed on or before the current filing date, including the information used to calculate their denominators.
+To construct the next-quarter outcome, we require the subsequent report to be between 60 and 120 days after the current report, with an available outflow rate. The current filing must also precede the subsequent report date. We define the _prediction date_ as the filing date of the current report. Historical predictors are restricted to financial information _filed on or before the current filing date_, including the information used to calculate their denominators.
 
 == Feature Engineering and Modeling Dataset
 
@@ -205,59 +261,12 @@ One limitation is that fund eligibility is determined retrospectively using 2025
     }
   }),
   kind: image,
-  caption: [Dataset construction. Observation counts at each stage of data preparation and chronological splitting.],
+  caption: [*Dataset construction.* Observation counts at each stage of data preparation and chronological splitting.],
 ) <fig:dataset-construction>
-
-#let sample-records = csv("sample_records.csv").slice(1)
-
-#let format-money(value) = {
-  let amount = float(value)
-  let magnitude = if amount < 0 { -amount } else { amount }
-  if amount == 0 {
-    [\$0.00M]
-  } else {
-    let scale = if magnitude >= 1e9 { 1e9 } else { 1e6 }
-    let suffix = if magnitude >= 1e9 { "B" } else { "M" }
-    [\$#calc.round(amount / scale, digits: 2)#suffix]
-  }
-}
-
-#figure(
-  table(
-    columns: (3.4fr, 1.2fr, 1.1fr, 1.25fr, 1.45fr, 1.75fr),
-    align: (left, center, right, right, right, right),
-    inset: (x: 3pt, y: 3pt),
-    stroke: none,
-    table.hline(),
-    table.header(
-      text(size: 8.5pt, hyphenate: false)[*Fund / series name*],
-      text(size: 8.5pt, hyphenate: false)[*Report date*],
-      text(size: 8.5pt, hyphenate: false)[*Net assets*],
-      text(size: 8.5pt, hyphenate: false)[*Sales*],
-      text(size: 8.5pt, hyphenate: false)[*Redemptions*],
-      text(size: 8.5pt, hyphenate: false)[*Reinvestments*],
-    ),
-    table.hline(stroke: 0.5pt),
-    ..sample-records.map(row => (
-      text(size: 8.5pt, hyphenate: false)[#row.at(0)],
-      text(size: 8.5pt)[#row.at(1)],
-      text(size: 8.5pt)[#format-money(row.at(2))],
-      text(size: 8.5pt)[#format-money(row.at(3))],
-      text(size: 8.5pt)[#format-money(row.at(4))],
-      text(size: 8.5pt)[#format-money(row.at(5))],
-    )).flatten(),
-    table.hline(),
-  ),
-  caption: [
-    Sample N-PORT records before filtering. Monetary values are shown in millions or billions of U.S. dollars.
-  ],
-  placement: auto,
-  scope: "parent",
-) <tab:sample-records>
 
 = Problem
 
-The task is binary classification: for each eligible fund, we use current and historical financial information filed by the prediction date to estimate whether the next reporting quarter will have an unusually large net investor outflow.
+The task is _binary classification_: for each eligible fund, we use current and historical financial information filed by the prediction date to estimate whether the next reporting quarter will have an unusually large net investor outflow.
 
 Let $R_(i,t)$ be total redemptions, $S_(i,t)$ sales,
 $I_(i,t)$ reinvestments, and $A_(i,t-1)$ the fund's net assets
@@ -273,7 +282,7 @@ $
   row => row.split == "Train",
 ).training_outflow_threshold
 
-The subsequent quarter's outcome is labeled positive if its net outflow rate is
+The subsequent quarter's outcome is labeled positive if its _net outflow rate_ is
 at or above the 90th percentile calculated from the training period only. This
 corresponds to a net outflow rate threshold of approximately
 #calc.round(100 * float(training-threshold), digits: 2)%. All other eligible
@@ -354,10 +363,10 @@ outflows across funds of different sizes.
       },
       kind: table,
       numbering: "I",
-      caption: [Chronological dataset splits and positive class prevalence.],
+      caption: [*Chronological dataset splits and positive class prevalence.*],
     ) <tab:dataset-splits>
 
-    For hyperparameter tuning, we use #cardinal(folds.len()) chronological cross-validation folds within the training dataset, with held-out reporting quarters from the #quarter-name(folds.first()) through the #quarter-name(folds.last()). Each fold uses an expanding training window containing observations from earlier reporting quarters. Both the current and subsequent filings of training observations must precede the earliest filing date in the held-out quarter. The outflow threshold defining the positive class is recalculated using only the training portion of each fold.
+    For hyperparameter tuning, we use #cardinal(folds.len()) _chronological cross-validation_ folds within the training dataset, with held-out reporting quarters from the #quarter-name(folds.first()) through the #quarter-name(folds.last()). Each fold uses an expanding training window containing observations from earlier reporting quarters. Both the current and subsequent filings of training observations must precede the earliest filing date in the held-out quarter. The outflow threshold defining the positive class is recalculated using only the training portion of each fold.
 
     Hyperparameter tuning and classification threshold selection use only the training dataset. The validation dataset is used to evaluate the selected models and conduct additional model diagnostics, while the test dataset is reserved for final evaluation. Since the same fund may appear in multiple periods, our evaluation measures performance on future observations rather than entirely unseen funds.
   ]
@@ -367,7 +376,7 @@ outflows across funds of different sizes.
 
 We use two baselines to evaluate whether the trained models provide meaningful improvements. The dummy classifier predicts the majority class and assigns a constant probability based on the training class prevalence. The historical outflow baseline uses the current outflow rate as a prediction score, with missing values replaced by the training median. This baseline allows us to assess whether the trained models improve upon predictions based solely on recent outflow behavior. We train three classification models: Logistic Regression, Decision Tree, and Random Forest. Logistic Regression provides a linear reference model, while Decision Tree captures nonlinear relationships and interactions between predictors. Random Forest combines multiple decision trees to improve generalization and reduce prediction variance.
 
-All three models use a shared preprocessing pipeline. Numerical predictors undergo median imputation and standardization, while reporting quarter is one-hot encoded. For Logistic Regression, we also evaluate optional clipping of financial ratios at the 0.5th and 99.5th percentiles before imputation and standardization to reduce the influence of extreme values. All preprocessing parameters are estimated exclusively from the corresponding training data and then applied to held-out observations.
+All three models use a shared preprocessing pipeline. Numerical predictors undergo median imputation and standardization, while reporting quarter is one-hot encoded. For Logistic Regression, we also evaluate optional _clipping of financial ratios_ at the 0.5th and 99.5th percentiles before imputation and standardization to reduce the influence of extreme values. All preprocessing parameters are estimated exclusively from the corresponding training data and then applied to held-out observations.
 
 == Evaluation Metrics and Threshold Selection
 
@@ -385,7 +394,7 @@ All three models use a shared preprocessing pipeline. Numerical predictors under
   [
     Given the class imbalance in our dataset, accuracy alone would provide a misleading measure of model performance. We use average precision as our primary metric because it focuses on identifying rare positive events while accounting for the trade-off between precision and recall across different classification thresholds. We also report the area under the receiver operating characteristic curve (ROC-AUC) to assess how well the models distinguish between positive and negative observations. Precision, recall, and F1-score measure classification performance at the selected thresholds.
 
-    For each trained model, we select the classification threshold that maximizes F1-score using pooled out-of-fold predictions. The resulting probability thresholds are #format-threshold(threshold("logistic_regression"), 4) for Logistic Regression, #format-threshold(threshold("decision_tree"), 4) for Decision Tree, and #format-threshold(threshold("random_forest"), 4) for Random Forest. For the historical outflow baseline, we maximize F1-score using training scores directly, resulting in an outflow rate threshold of #format-threshold(100 * threshold("historical_outflow"), 2)%. All selected thresholds remain fixed during validation and test evaluation.
+    For each trained model, we select the _classification threshold_ that maximizes F1-score using pooled _out-of-fold predictions_. The resulting probability thresholds are #format-threshold(threshold("logistic_regression"), 4) for Logistic Regression, #format-threshold(threshold("decision_tree"), 4) for Decision Tree, and #format-threshold(threshold("random_forest"), 4) for Random Forest. For the historical outflow baseline, we maximize F1-score using training scores directly, resulting in an outflow rate threshold of #format-threshold(100 * threshold("historical_outflow"), 2)%. All selected thresholds remain fixed during validation and test evaluation.
   ]
 }
 
@@ -460,7 +469,6 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
       min_samples_leaf: [Minimum leaf size],
       max_features: [Maximum features],
     )
-    let stability-max = calc.max(..tuning-stability.map(row => int(row.n_estimators)))
     let numeric-fields = ("c", "n_estimators", "max_depth", "min_samples_leaf")
     let display-value(field, value) = {
       if field == "c" { str(float(value)) }
@@ -483,7 +491,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
     table(
       columns: (auto, auto, auto, auto),
       align: left,
-      inset: (x: 7pt, y: 2.5pt),
+      inset: (x: 5pt, y: 1.5pt),
       stroke: none,
       table.hline(),
       table.header([*Model*], [*Hyperparameter*], [*Search space*], [*Selected value*]),
@@ -498,7 +506,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
           [Two-stage search#linebreak()#candidates.len() structures sampled#linebreak()
            #configs.len() evaluated total]
         } else {
-          [Grid search#linebreak()#configs.len() configurations]
+          [Grid search (#configs.len() configurations)]
         }
         (
           table.cell(rowspan: fields.len(), align: left + horizon)[
@@ -507,8 +515,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
           ..fields.enumerate().map(((index, field)) => {
             let search-space = if field == "n_estimators" {
               [Stage 1 — #tuning-tree-counts.first() trees#linebreak()
-               Stage 2 — #tuning-tree-counts.slice(1).map(str).join(", ") trees (#tuning-promoted.len() promoted)#linebreak()
-               Stability check — up to #stability-max trees]
+               Stage 2 — #tuning-tree-counts.slice(1).map(str).join(", ") trees (#tuning-promoted.len() promoted)]
             } else {
               levels(candidates, index, field).map(value => display-value(field, value)).join(", ")
             }
@@ -542,7 +549,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
   let dt-smallest-leaf = dt-matched.sorted(key: row => int(row.config.at(1))).first()
   let rf-initial = tuning-stage-one.find(row => row.config.slice(1) == tuning-rf-best.config.slice(1))
   [
-    For Logistic Regression, clipping has the largest effect on performance, increasing mean average precision from #tuning-ap(lr-unclipped.ap) to #tuning-ap(lr-best.ap) for the selected model settings (#ref(<fig:draft-tuning-panels>)a). Balanced class weights also improve performance, while increasing $C$ provides only a small improvement when clipping is enabled. For Decision Tree, the interaction between maximum depth and minimum leaf size is shown in #ref(<fig:draft-tuning-panels>)b. At depth #(dt-best.config.at(0)), increasing the minimum leaf size from #(dt-smallest-leaf.config.at(1)) to #(dt-best.config.at(1)) improves average precision from #tuning-ap(dt-smallest-leaf.ap) to #tuning-ap(dt-best.ap), while increasing depth beyond #(dt-best.config.at(0)) slightly reduces performance at a leaf size of #(dt-best.config.at(1)). Random Forest achieves the highest mean average precision among the tested configurations of all three models. However, the diminishing returns from adding more trees are evident in #ref(<fig:draft-tuning-panels>)c, where increasing the number of trees from #(rf-initial.config.first()) to #(tuning-rf-best.config.first()) improves average precision from #tuning-ap(rf-initial.ap) to #tuning-ap(tuning-rf-best.ap) for the selected configuration.
+    For Logistic Regression, clipping has the largest effect on performance, increasing mean average precision from #tuning-ap(lr-unclipped.ap) to #tuning-ap(lr-best.ap) for the selected model settings (#ref(<fig:draft-tuning-panels>)a). Balanced _class weights_ also improve performance, while increasing $C$ provides only a small improvement when clipping is enabled. For Decision Tree, the interaction between maximum depth and minimum leaf size is shown in #ref(<fig:draft-tuning-panels>)b. At depth #(dt-best.config.at(0)), increasing the minimum leaf size from #(dt-smallest-leaf.config.at(1)) to #(dt-best.config.at(1)) improves average precision from #tuning-ap(dt-smallest-leaf.ap) to #tuning-ap(dt-best.ap), while increasing depth beyond #(dt-best.config.at(0)) slightly reduces performance at a leaf size of #(dt-best.config.at(1)). Random Forest achieves the highest mean average precision among the tested configurations of all three models. However, the diminishing returns from adding more trees are evident in #ref(<fig:draft-tuning-panels>)c, where increasing the number of trees from #(rf-initial.config.first()) to #(tuning-rf-best.config.first()) improves average precision from #tuning-ap(rf-initial.ap) to #tuning-ap(tuning-rf-best.ap) for the selected configuration.
   ]
 }
 
@@ -567,34 +574,36 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
     )
     let selected(point) = plot.add((point,), style: (stroke: none), mark: "diamond",
       mark-size: .25, mark-style: (fill: report-palette.gold, stroke: .45pt + white))
-    let panel(title, x-label, ticks, x-range, rows, layers, log-scale: false, y-format: "float") = {
-      set text(size: 7pt)
+    let canvas-unit = 8mm
+    let plot-size = (4.9, 3.35)
+    let panel(index, title, x-label, ticks, x-range, rows, layers, log-scale: false, y-format: "float") = {
+      import cetz.draw: content, group, translate
       let ap = rows.map(row => row.ap)
       let span = calc.max(..ap) - calc.min(..ap)
       let padding = span * .09
       let unit = calc.pow(10, calc.floor(calc.log(span / 4)))
       let tick-step = (1, 2, 2.5, 5, 10).find(step => step * unit >= span / 4) * unit
-      align(center)[
-        #text(size: 8pt, weight: "bold", title)
-        #v(2pt)
-        #cetz.canvas(length: 8mm, {
-          plot.plot(
-            size: (4.9, 3.35),
-            axis-style: "scientific-auto",
-            x-label: x-label, y-label: [Mean CV AP],
-            x-mode: if log-scale { "log" } else { "lin" },
-            x-min: x-range.first(), x-max: x-range.last(),
-            x-tick-step: none,
-            x-ticks: ticks.map(value => (value, [#value])),
-            y-min: calc.min(..ap) - padding, y-max: calc.max(..ap) + padding,
-            y-tick-step: tick-step, y-grid: true, y-decimals: 3, y-format: y-format,
-            legend: "south",
-            legend-style: (orientation: ltr, stroke: none, fill: none,
-              padding: 0, spacing: .12, item: (spacing: .14, preview: (width: .35, height: .25, margin: .07))),
-            layers,
-          )
-        })
-      ]
+      group({
+        translate(x: index * 7.25)
+        content((plot-size.first() / 2, plot-size.last() + 4pt / canvas-unit),
+          text(size: 8pt, weight: "bold", title), anchor: "south")
+        plot.plot(
+          size: plot-size,
+          axis-style: "scientific-auto",
+          x-label: x-label, y-label: [Mean CV AP],
+          x-mode: if log-scale { "log" } else { "lin" },
+          x-min: x-range.first(), x-max: x-range.last(),
+          x-tick-step: none,
+          x-ticks: ticks.map(value => (value, [#value])),
+          y-min: calc.min(..ap) - padding, y-max: calc.max(..ap) + padding,
+          y-tick-step: tick-step, y-grid: true, y-decimals: 3, y-format: y-format,
+          legend: (plot-size.first() / 2, -1),
+          legend-anchor: "north",
+          legend-style: (orientation: ltr, stroke: none, fill: none,
+            padding: 0, spacing: .12, item: (spacing: .14, preview: (width: .35, height: .25, margin: .07))),
+          layers,
+        )
+      })
     }
 
     let c-values = lr-l2.map(row => float(row.config.at(1))).dedup().sorted()
@@ -640,17 +649,16 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
       [#(parts.first() + "." + fraction + "0" * (3 - fraction.len()))]
     }
 
-    grid(
-      columns: (1fr, 1fr, 1fr),
-      column-gutter: 4pt,
-      align: top,
-      panel([(a) Logistic Regression], [Regularization parameter $C$], c-values,
-        (c-values.first() / 1.4, c-values.last() * 1.4), lr-l2, lr-layers, log-scale: true),
-      panel([(b) Decision Tree], [Maximum depth], depths,
-        (depths.first() - .7, depths.last() + .7), dt-unweighted, dt-layers),
-      panel([(c) Random Forest], [Number of trees], tree-counts,
-        (tree-counts.first() - 12, tree-counts.last() + 12), rf-promoted, rf-layers, y-format: three-decimals),
-    )
+    set text(size: 7pt)
+    let charts = cetz.canvas(length: canvas-unit, padding: 0, {
+      panel(0, [(a) Logistic Regression], [Regularization parameter $C$], c-values,
+        (c-values.first() / 1.4, c-values.last() * 1.4), lr-l2, lr-layers, log-scale: true)
+      panel(1, [(b) Decision Tree], [Maximum depth], depths,
+        (depths.first() - .7, depths.last() + .7), dt-unweighted, dt-layers)
+      panel(2, [(c) Random Forest], [Number of trees], tree-counts,
+        (tree-counts.first() - 12, tree-counts.last() + 12), rf-promoted, rf-layers, y-format: three-decimals)
+    })
+    block(width: 100%, align(center, charts))
   },
   caption: [
     *Hyperparameter tuning results.* Mean average precision across four chronological cross-validation folds. Gold diamonds indicate the selected configurations. Each panel uses a different vertical scale.
@@ -673,7 +681,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
   let max-iterations = calc.max(..tuning-solver.map(row => int(row.n_iter)))
   let iteration-limit = calc.max(..tuning-solver.map(row => int(row.max_iter)))
   [
-    All #tuning-word(tuning-solver.len()) Logistic Regression diagnostic fits converge within #max-iterations iterations without convergence warnings, suggesting that the limit of #input-count(iteration-limit) iterations is sufficient. To check whether Random Forest benefits from more trees, we increase the number of trees to #final-trees using #tuning-word(seeds.len()) random seeds across #tuning-word(folds.len()) chronological folds. We consider the model stable if the absolute change in mean cross-validation average precision does not exceed 0.001 for each seed, and the mean and 95th percentile of absolute probability changes do not exceed 0.005 and 0.020, respectively, for each fold and seed. We require these conditions to hold for both the 200-to-300 and 300-to-500 tree transitions. Increasing from #selected-trees to #final-trees trees improves mean average precision by only #tuning-ap(mean-ap(final-trees) - mean-ap(selected-trees)) across seeds. Changes in predicted probabilities also remain below the predefined tolerances (@fig:draft-rf-stability), so we retain #selected-trees trees.
+    All #tuning-word(tuning-solver.len()) Logistic Regression diagnostic fits converge within #max-iterations iterations without convergence warnings, suggesting that the limit of #input-count(iteration-limit) iterations is sufficient. To check whether Random Forest benefits from more trees, we increase the number of trees to #final-trees using #tuning-word(seeds.len()) random seeds across #tuning-word(folds.len()) chronological folds. We consider the model _stable_ if the absolute change in mean cross-validation average precision does not exceed 0.001 for each seed, and the mean and 95th percentile of absolute probability changes do not exceed 0.005 and 0.020, respectively, for each fold and seed. We require these conditions to hold for both the 200-to-300 and 300-to-500 tree transitions. Increasing from #selected-trees to #final-trees trees improves mean average precision by only #tuning-ap(mean-ap(final-trees) - mean-ap(selected-trees)) across seeds. Changes in predicted probabilities also remain below the predefined tolerances (@fig:draft-rf-stability), so we retain #selected-trees trees.
   ]
 }
 
@@ -761,6 +769,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
     predefined tolerances, shown as dashed lines, for the final two transitions,
     supporting the selection of #(tuning-rf-best.config.first()) trees.
   ],
+  placement: bottom,
 ) <fig:draft-rf-stability>
 
 == Predictive Performance
@@ -836,7 +845,7 @@ Average precision increases from validation to test for Decision Tree and Random
   numbering: "I",
   caption: [
     #set text(fill: black)
-    Model performance on validation and test sets. Bold values indicate the best performance for each metric within each dataset.
+    *Model performance on validation and test sets.* Bold values indicate the best performance for each metric within each dataset.
   ],
 ) <tab:draft-validation-test-metrics>
 
@@ -852,7 +861,7 @@ On the test set, Decision Tree achieves the highest precision, while the histori
   row => row.complexity_parameter == "max_depth" and row.is_selected == "True",
 ).map(row => int(float(row.complexity_value))).dedup().first()
 
-We examine overfitting and underfitting by comparing training and held-out average precision across the #tuning-word(complexity-fold-count) chronological folds. For Logistic Regression, we vary the regularization parameter $C$, while for Decision Tree and Random Forest, we vary maximum depth. All other hyperparameters remain fixed.
+We examine _overfitting and underfitting_ by comparing training and held-out average precision across the #tuning-word(complexity-fold-count) chronological folds. For Logistic Regression, we vary the regularization parameter $C$, while for Decision Tree and Random Forest, we vary maximum depth. All other hyperparameters remain fixed.
 
 Logistic Regression shows little difference between training and held-out performance, even with weaker regularization (#ref(<fig:draft-complexity-generalization>)a). However, its lower average precision compared with the tree-based models suggests that a linear model may be too simple for this problem. Both Decision Tree and Random Forest perform worse at smaller depths (#ref(<fig:draft-complexity-generalization>)b and #ref(<fig:draft-complexity-generalization>)c). Increasing depth beyond #selected-depth improves training performance but slightly reduces mean held-out average precision, suggesting overfitting. Although Random Forest has the largest gap between training and held-out average precision, it still performs best on held-out data.
 
@@ -979,9 +988,9 @@ Logistic Regression shows little difference between training and held-out perfor
   }
 
   [
-    A single training dataset is not sufficient to determine how much model predictions depend on the particular sample used for training. We therefore generate #(repetitions.first()) bootstrap samples by sampling funds with replacement from the training dataset. All three models are fitted on the same bootstrap samples using their selected hyperparameter configurations. We evaluate their predicted probabilities on the same validation set. We use the Brier score because it allows us to decompose the squared prediction error into variance and a squared bias proxy. Since the true event probabilities are unknown, we use observed outcomes instead. As a result, we cannot separate squared bias from irreducible outcome noise.
+    A single training dataset is not sufficient to determine how much model predictions depend on the particular sample used for training. We therefore generate #(repetitions.first()) bootstrap samples by _sampling funds with replacement_ from the training dataset. All three models are fitted on the same bootstrap samples using their selected hyperparameter configurations. We evaluate their predicted probabilities on the same validation set. We use the Brier score because it allows us to decompose the squared prediction error into variance and a _squared bias proxy_. Since the true event probabilities are unknown, we use observed outcomes instead. As a result, we cannot separate squared bias from irreducible outcome noise.
 
-    The largest difference between Decision Tree and Random Forest is in prediction variance, which is #fixed-decimals(variance-reduction, 1)% lower for Random Forest (@fig:draft-bias-variance). Their squared bias proxies are nearly identical. Since Decision Tree and Random Forest were tuned independently, this comparison does not isolate the effect of averaging trees. Logistic Regression has low variance but a much higher squared bias proxy, possibly due in part to balanced class weights.
+    The largest difference between Decision Tree and Random Forest is in _prediction variance_, which is #fixed-decimals(variance-reduction, 1)% lower for Random Forest (@fig:draft-bias-variance). Their squared bias proxies are nearly identical. Since Decision Tree and Random Forest were tuned independently, this comparison does not isolate the effect of averaging trees. Logistic Regression has low variance but a much higher squared bias proxy, possibly due in part to balanced class weights.
 
     #figure(
       align(center, stack(
@@ -1037,7 +1046,7 @@ Logistic Regression shows little difference between training and held-out perfor
   float(importance-data.at(model).find(row => row.feature == feature).importance_mean), 4,
 )
 
-We use permutation feature importance to examine the predictors contributing to each model's performance. Importance is measured as the mean decrease in average precision across ten random permutations of each feature on the validation set.
+We use _permutation feature importance_ to examine the predictors contributing to each model's performance. Importance is measured as the mean decrease in average precision across ten random permutations of each feature on the validation set.
 
 Monetary flow amounts rank highest for Logistic Regression, with net outflow producing the largest decrease in average precision (#importance-score("logistic_regression", "net_outflow")). Normalized flow rates rank highest for Decision Tree and Random Forest (@fig:draft-permutation-importance). For Random Forest, current redemption and outflow rates have nearly equal importance scores of #importance-score("random_forest", "current_redemption_rate") and #importance-score("random_forest", "current_outflow_rate"), respectively. Prior outflow rate is also among the five most important predictors for both tree-based models. Net assets rank third for Decision Tree, while asset growth rate ranks third for Random Forest. Correlations between predictors may affect their individual importance scores.
 
@@ -1126,10 +1135,8 @@ Monetary flow amounts rank highest for Logistic Regression, with net outflow pro
     *Permutation feature importance.* Five most important predictors for each model based on the mean decrease in validation average precision. Error bars represent one standard deviation across permutation repetitions.
   ],
   scope: "parent",
-  placement: auto,
+  placement: top,
 ) <fig:draft-permutation-importance>
-
-#place.flush()
 
 == Error Analysis
 
@@ -1223,7 +1230,7 @@ We compare the proportion of missing values for each feature between false posit
     content((scale-right, -12), text(size: 7pt, [100%]), anchor: "north")
     content((total-width / 2, -12), text(size: 7pt, [Percentage within actual class]), anchor: "north")
   }),
-  caption: [Test set confusion matrices. Percentages are normalized by actual class. P = positive; N = negative.],
+  caption: [*Test set confusion matrices.* Percentages are normalized by actual class. P = positive; N = negative.],
   gap: 3pt,
 ) <fig:draft-test-confusion-matrices>
 
@@ -1291,6 +1298,7 @@ We select four actual large-outflow events from the validation set with differen
     Checkmarks indicate correctly predicted large outflows (true positives).
     Crosses indicate missed large outflows (false negatives).
   ],
+  placement: top,
 ) <tab:draft-illustrative-validation-records>
 
 Observation A has high current outflow and redemption rates, and all three models correctly predict a large outflow. Random Forest also identifies observation B despite net inflows in the prior reporting period. However, it misses observation C, which Logistic Regression correctly classifies. Observation D has net inflows in the current reporting period and the lowest current redemption rate of the four observations, yet experiences a large outflow in the following quarter. None of the models identifies this event.
@@ -1321,4 +1329,4 @@ Codex and ChatGPT were used to assist with:
 
 = References
 
-#bibliography("refs.bib", style: "ieee")
+#bibliography("refs.bib", style: "ieee", title: none)
