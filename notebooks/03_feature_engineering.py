@@ -61,9 +61,8 @@ def _(candidate_filings, mo):
     return (negative_flow_summary,)
 
 
-@app.cell
-def _(candidate_filings, connection):
-    candidate_filings.create_view("candidate_mutual_fund_filings", replace=True)
+@app.function
+def build_quarterly_outflows(connection):
     connection.execute("""
         CREATE OR REPLACE TEMP VIEW fund_quarterly_outflows AS
         WITH quarterly_flows AS (
@@ -88,7 +87,13 @@ def _(candidate_filings, connection):
                 AS net_outflow_rate
         FROM net_flows
     """)
-    fund_quarterly_outflows = connection.table("fund_quarterly_outflows")
+    return connection.table("fund_quarterly_outflows")
+
+
+@app.cell
+def _(build_quarterly_outflows, candidate_filings, connection):
+    candidate_filings.create_view("candidate_mutual_fund_filings", replace=True)
+    fund_quarterly_outflows = build_quarterly_outflows(connection)
     return (fund_quarterly_outflows,)
 
 
@@ -113,8 +118,8 @@ def _(fund_quarterly_outflows, mo):
     return gap_summary, outflow_summary
 
 
-@app.cell
-def _(connection, fund_quarterly_outflows):
+@app.function
+def build_next_quarter_outcomes(connection, fund_quarterly_outflows):
     next_quarter_outflows = connection.sql("""
         WITH next_reports AS (
             SELECT *,
@@ -139,6 +144,12 @@ def _(connection, fund_quarterly_outflows):
         FROM report_gaps
     """)
     next_quarter_outflows.create_view("fund_next_quarter_outflows", replace=True)
+    return next_quarter_outflows
+
+
+@app.cell
+def _(build_next_quarter_outcomes, connection, fund_quarterly_outflows):
+    next_quarter_outflows = build_next_quarter_outcomes(connection, fund_quarterly_outflows)
     return (next_quarter_outflows,)
 
 
@@ -163,9 +174,14 @@ def _(mo, next_quarter_outflows):
     return (next_quarter_summary,)
 
 
+@app.function
+def filter_eligible_outcomes(next_quarter_outflows):
+    return next_quarter_outflows.filter("is_eligible_outcome")
+
+
 @app.cell
-def _(mo, next_quarter_outflows):
-    eligible_outcomes = next_quarter_outflows.filter("is_eligible_outcome")
+def _(filter_eligible_outcomes, mo, next_quarter_outflows):
+    eligible_outcomes = filter_eligible_outcomes(next_quarter_outflows)
     eligible_outcomes_by_year = (
         eligible_outcomes.aggregate("""
             year(FILING_DATE) AS "Prediction year",
@@ -177,8 +193,8 @@ def _(mo, next_quarter_outflows):
     return (eligible_outcomes,)
 
 
-@app.cell
-def _(connection, eligible_outcomes, mo):
+@app.function
+def build_split_candidates(connection, eligible_outcomes):
     eligible_outcomes.create_view("eligible_next_quarter_outcomes", replace=True)
     split_candidates = connection.sql("""
         WITH periods AS (
@@ -197,8 +213,12 @@ def _(connection, eligible_outcomes, mo):
         FROM eligible_next_quarter_outcomes AS outcomes
         JOIN periods ON FILING_DATE >= period_start AND FILING_DATE < period_end
     """)
-    chronological_outcomes = split_candidates.filter("NOT excluded_by_cutoff")
-    split_summary = (
+    return split_candidates
+
+
+@app.function
+def summarize_split_candidates(split_candidates):
+    return (
         split_candidates.aggregate("""
             split AS "Split",
             concat(period_start, ' to ', period_end - 1) AS "Prediction date range",
@@ -209,6 +229,13 @@ def _(connection, eligible_outcomes, mo):
         .order('"Prediction date range"')
         .df()
     )
+
+
+@app.cell
+def _(build_split_candidates, connection, eligible_outcomes, mo, summarize_split_candidates):
+    split_candidates = build_split_candidates(connection, eligible_outcomes)
+    chronological_outcomes = split_candidates.filter("NOT excluded_by_cutoff")
+    split_summary = summarize_split_candidates(split_candidates)
     retained_counts = split_summary["Final retained observations"]
     retained_percentages = 100 * retained_counts / retained_counts.sum()
     split_summary["Percentage of total retained"] = retained_percentages.round(1)

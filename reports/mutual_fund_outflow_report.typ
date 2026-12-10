@@ -115,9 +115,10 @@ subsequent quarter.
 = Input Data
 
 #let input-stats = csv("dataset_summary.csv").slice(1).to-dict()
-#let input-observations = csv("dataset_splits.csv", row-type: dictionary).map(
-  row => int(row.observations),
-).sum()
+#let input-splits = csv("dataset_splits.csv", row-type: dictionary)
+#let input-observations = input-splits.map(row => int(row.observations)).sum()
+#let input-outcomes = int(input-stats.at("eligible_outcome_count"))
+#let input-boundary-exclusions = input-outcomes - input-observations
 #let input-count(count) = {
   let digits = str(count)
   range(digits.len()).map(index => {
@@ -149,10 +150,63 @@ To construct the next-quarter outcome, we require the subsequent report to be be
 == Feature Engineering and Modeling Dataset
 
 We construct #input-count(input-stats.at("feature_count")) predictors describing fund characteristics and historical investor behavior. These include fund size and asset growth, quarterly investor activity, current and prior outflow rates, rolling averages, outflow volatility, changes in flow rates, consecutive periods of net outflow, reporting quarter, and available reporting history.
-Some features require several consecutive reports and are therefore unavailable for observations with insufficient history. Overall, #(input-stats.at("missing_observation_percentage"))% of observations have at least one missing predictor. The highest missingness occurs in the three-quarter rolling mean and volatility features, both at #(input-stats.at("maximum_feature_missingness"))%. Missing values are retained in the modeling dataset and handled during model preprocessing.
+Some features require several consecutive reports and are therefore unavailable for observations with insufficient history. Overall, #(input-stats.at("missing_observation_percentage"))% of observations have at least one missing predictor. The three-quarter rolling mean and volatility features have the highest proportion of missing values, both at #(input-stats.at("maximum_feature_missingness"))%. Observations with missing values are retained and handled during model preprocessing.
 
-After applying the outcome eligibility rules and chronological split restrictions, the final modeling dataset contains #input-count(input-observations) observations across #input-count(input-stats.at("final_series_count")) distinct fund series.
-One limitation is that fund eligibility is determined retrospectively using 2025 N-CEN filings. Additionally, selecting the latest filing version can make some historical values unavailable at earlier prediction dates, even when an original filing existed.
+Of the #input-count(input-stats.at("eligible_record_count")) potential traditional mutual fund observations, #input-count(input-outcomes) satisfy the next-quarter outcome eligibility requirements. Observations are excluded if a subsequent report is missing, the reporting interval falls outside 60–120 days, the subsequent outflow rate cannot be calculated, or the current filing date is not earlier than the subsequent report date. An additional #input-count(input-boundary-exclusions) observations are removed to ensure outcome availability at the training and validation split boundaries. The final modeling dataset contains #input-count(input-observations) observations across #input-count(input-stats.at("final_series_count")) unique funds (@fig:dataset-construction).
+
+One limitation is that fund eligibility is determined retrospectively using 2025 N-CEN filings. Additionally, selecting the latest filing version can make some historical values unavailable at earlier prediction dates, even when an original filing was available at that time.
+
+#figure(
+  cetz.canvas(length: 27pt, {
+    import cetz.draw: *
+
+    let stages = (
+      ([Original N-PORT records], int(input-stats.at("raw_record_count"))),
+      ([Finalized filings], int(input-stats.at("finalized_record_count"))),
+      ([Potential traditional mutual fund records], int(input-stats.at("eligible_record_count"))),
+      ([Observations with eligible outcomes], input-outcomes),
+      ([Final modeling dataset], input-observations),
+    )
+    let steps = ([Filing selection], [Fund-type filtering], [Outcome eligibility], [Split-boundary restrictions])
+    let branch-labels = (Train: [Training], Validation: [Validation], Test: [Test])
+    let axis = 0
+    let half-height = .33
+    let spacing = 1.26
+    let edge = .55pt + report-palette.slate-gray.darken(15%)
+    let arrow(start, end) = line(start, end, stroke: edge, mark: (end: ">", scale: .65))
+    let stage-box(x, y, half-width, label, count, fill) = {
+      rect((x - half-width, y - half-height), (x + half-width, y + half-height),
+        fill: fill, stroke: edge)
+      content((x, y), align(center, text(size: 7.8pt)[#label #linebreak() #strong(input-count(count))]))
+    }
+
+    for (index, (label, count)) in stages.enumerate() {
+      let y = -index * spacing
+      stage-box(axis, y, 2.8, label, count, rgb("#EFF5FB"))
+      if index < steps.len() {
+        let removed = count - stages.at(index + 1).last()
+        arrow((axis, y - half-height), (axis, y - spacing + half-height))
+        content((.35, y - spacing / 2), text(size: 7pt)[
+          #(steps.at(index)) #linebreak()
+          #input-count(removed) removed
+        ], anchor: "west")
+      }
+    }
+
+    let last-bottom = -(stages.len() - 1) * spacing - half-height
+    let junction = last-bottom - .25
+    let branch-y = junction - .57
+    line((axis, last-bottom), (axis, junction), stroke: edge)
+    line((-3, junction), (3, junction), stroke: edge)
+    for (index, row) in input-splits.enumerate() {
+      let x = (index - 1) * 3
+      arrow((x, junction), (x, branch-y + half-height))
+      stage-box(x, branch-y, 1.25, branch-labels.at(row.split), int(row.observations), white)
+    }
+  }),
+  kind: image,
+  caption: [Dataset construction. Observation counts at each stage of data preparation and chronological splitting.],
+) <fig:dataset-construction>
 
 #let sample-records = csv("sample_records.csv").slice(1)
 

@@ -882,10 +882,12 @@ def _(Path, candidate_connection, mo):
 def export_dataset_summary():
     """Summarize the existing inputs and saved modeling data for the report."""
     import csv
+    from importlib import import_module
     from pathlib import Path
 
     from src.models.preprocessing import DATASET_PATH, PREDICTOR_COLUMNS
 
+    features = import_module("notebooks.03_feature_engineering")
     output = Path(__file__).resolve().parents[1] / "reports" / "dataset_summary.csv"
     with open_nport_source() as connection:
         fund_partitions, submission_partitions = (
@@ -912,10 +914,28 @@ def export_dataset_summary():
             "count(*), count(DISTINCT SERIES_ID)"
         ).fetchall()[0]
 
+        quarterly_outflows = features.build_quarterly_outflows(connection)
+        next_outcomes = features.build_next_quarter_outcomes(connection, quarterly_outflows)
+        eligible_outcomes = features.filter_eligible_outcomes(next_outcomes)
+        outcome_count = eligible_outcomes.count("*").fetchall()[0][0]
+        split_candidates = features.build_split_candidates(connection, eligible_outcomes)
+        splits = features.summarize_split_candidates(split_candidates).set_index("Split")
+        retained_by_split = splits["Final retained observations"].to_dict()
+        excluded_by_split = splits["Excluded by cutoff"]
+        if outcome_count != sum(retained_by_split.values()) + excluded_by_split.sum():
+            raise ValueError("Eligible outcomes do not reconcile with the split-boundary counts.")
+
+        saved_dataset = connection.read_parquet(DATASET_PATH.as_posix())
+        saved_counts = dict(saved_dataset.aggregate("split, count(*)", group_expr="split").fetchall())
+        with output.with_name("dataset_splits.csv").open(encoding="utf-8", newline="") as stream:
+            report_counts = {row["split"]: int(row["observations"]) for row in csv.DictReader(stream)}
+        if retained_by_split != saved_counts or retained_by_split != report_counts:
+            raise ValueError("Reconstructed split counts differ from the saved Parquet or split CSV.")
+
         predictors = ", ".join(f'"{column}"' for column in PREDICTOR_COLUMNS)
         any_missing = " OR ".join(f'"{column}" IS NULL' for column in PREDICTOR_COLUMNS)
         per_feature_missing = ", ".join(f'count(*) - count("{column}")' for column in PREDICTOR_COLUMNS)
-        dataset = connection.read_parquet(DATASET_PATH.as_posix()).project(f"SERIES_ID, {predictors}")
+        dataset = saved_dataset.project(f"SERIES_ID, {predictors}")
         observations, final_series, missing_rows, *missing_counts = dataset.aggregate(
             f"count(*), count(DISTINCT SERIES_ID), count(*) FILTER (WHERE {any_missing}), "
             f"{per_feature_missing}"
@@ -929,6 +949,9 @@ def export_dataset_summary():
         "finalized_record_count": finalized,
         "eligible_record_count": eligible_records,
         "eligible_series_count": eligible_series,
+        "eligible_outcome_count": outcome_count,
+        "training_boundary_excluded": excluded_by_split.at["Train"],
+        "validation_boundary_excluded": excluded_by_split.at["Validation"],
         "feature_count": len(PREDICTOR_COLUMNS),
         "missing_observation_percentage": f"{100 * missing_rows / observations:.2f}",
         "maximum_feature_missingness": f"{100 * max(missing_counts) / observations:.2f}",
