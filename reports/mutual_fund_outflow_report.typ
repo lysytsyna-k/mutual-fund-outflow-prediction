@@ -949,6 +949,94 @@ Logistic Regression shows little difference between training and held-out perfor
   placement: auto,
 ) <fig:draft-complexity-generalization>
 
+== Bias–Variance Analysis
+
+#{
+  let data = csv("/results/analysis/bias_variance_summary.csv")
+  let header = data.first()
+  let col(name) = header.position(field => field == name)
+  let rows = data.slice(1)
+  let repetitions = rows.map(row => int(row.at(col("n_repetitions")))).dedup()
+  assert.eq(repetitions.len(), 1)
+  let methods = (
+    ("logistic_regression", [Logistic Regression]),
+    ("decision_tree", [Decision Tree]),
+    ("random_forest", [Random Forest]),
+  )
+  let values = methods.map(((model, label)) => {
+    let row = rows.find(row => row.at(col("model")) == model)
+    (model: model, label: label,
+      bias: float(row.at(col("squared_bias_proxy"))),
+      variance: float(row.at(col("prediction_variance"))))
+  })
+  let tree-variance = values.find(row => row.model == "decision_tree").variance
+  let forest-variance = values.find(row => row.model == "random_forest").variance
+  let variance-reduction = (tree-variance - forest-variance) / tree-variance * 100
+  let bias-color = report-palette.blue
+  let variance-color = report-palette.red
+  let components = values.map(row => (row.bias, row.variance)).flatten()
+  let first-exponent = calc.floor(calc.log(calc.min(..components), base: 10))
+  let last-exponent = calc.ceil(calc.log(calc.max(..components), base: 10))
+  let chart-width = 7.1
+  let chart-top = values.len() * .76
+  let x(value) = chart-width * (calc.log(value, base: 10) - first-exponent) / (last-exponent - first-exponent)
+  let fixed-decimals(value, digits) = {
+    let digits-text = str(int(calc.round(value * calc.pow(10, digits))))
+    let padded = "0" * calc.max(0, digits + 1 - digits-text.len()) + digits-text
+    let split-at = padded.len() - digits
+    padded.slice(0, split-at) + "." + padded.slice(split-at)
+  }
+
+  [
+    A single training dataset is not sufficient to determine how much model predictions depend on the particular sample used for training. We therefore generate #(repetitions.first()) bootstrap samples by sampling funds with replacement from the training dataset. We train all three models on each sample and evaluate their predicted probabilities on the same validation set. We use the Brier score because it allows us to decompose the squared prediction error into variance and a squared bias proxy. Since the true event probabilities are unknown, we use observed outcomes instead. As a result, we cannot separate squared bias from irreducible outcome noise.
+
+    The largest difference between Decision Tree and Random Forest is in prediction variance, which is #fixed-decimals(variance-reduction, 1)% lower for Random Forest (@fig:draft-bias-variance). Their squared bias proxies are nearly identical. Logistic Regression has low variance but a much higher squared bias proxy, possibly due in part to balanced class weights.
+
+    #figure(
+      align(center, stack(
+        dir: ttb,
+        spacing: 3pt,
+        cetz.canvas(length: 8mm, {
+          import cetz.draw: *
+          for exponent in range(first-exponent, last-exponent + 1) {
+            let value = calc.pow(10, exponent)
+            let position = x(value)
+            let label = if exponent < 0 { fixed-decimals(value, -exponent) } else { str(int(value)) }
+            line((position, 0), (position, chart-top), stroke: .45pt + report-palette.light-gray)
+            line((position, 0), (position, -.10), stroke: .55pt + black)
+            content((position, -.18), text(size: 7pt, label), anchor: "north")
+          }
+          for (index, row) in values.enumerate() {
+            let y = chart-top - (index + .5) * .76
+            let bias-x = x(row.bias)
+            let variance-x = x(row.variance)
+            content((-.17, y), text(size: 8pt, row.label), anchor: "east")
+            line((variance-x, y), (bias-x, y), stroke: .6pt + report-palette.slate-gray)
+            circle((bias-x, y), radius: .10, fill: bias-color, stroke: none)
+            rect((variance-x - .09, y - .09), (variance-x + .09, y + .09), fill: variance-color, stroke: none)
+            content((bias-x, y + .16), text(size: 7pt, fixed-decimals(row.bias, 6)), anchor: "south")
+            content((variance-x, y + .16), text(size: 7pt, fixed-decimals(row.variance, 6)), anchor: "south")
+          }
+          line((0, chart-top), (0, 0), (chart-width, 0), stroke: .6pt + black)
+          content((chart-width / 2, -.48), text(size: 8pt, [Error component (log scale)]), anchor: "north")
+        }),
+        grid(
+          columns: (auto, auto),
+          column-gutter: 9pt,
+          text(size: 7pt)[#text(fill: bias-color, "●") Squared bias proxy],
+          text(size: 7pt)[#text(fill: variance-color, "■") Prediction variance],
+        ),
+      )),
+      caption: [
+        *Bias–variance analysis.* Squared bias proxy and prediction variance
+        across fund-level bootstrap repetitions, displayed on a common logarithmic
+        scale.
+        #metadata(repetitions.first()) <draft-bootstrap-repetitions>
+      ],
+    ) <fig:draft-bias-variance>
+  ]
+}
+
 == Feature Importance
 
 We use permutation feature importance to examine the
@@ -1132,91 +1220,6 @@ period encompassing different market environments.
 
 #context counter(figure.where(kind: "draft-figure")).update(counter(figure.where(kind: image)).get().first())
 #set figure(kind: "draft-figure", supplement: [*Figure*], numbering: number => strong(str(number)))
-
-#{
-  let data = csv("/results/analysis/bias_variance_summary.csv")
-  let header = data.first()
-  let col(name) = header.position(field => field == name)
-  let rows = data.slice(1)
-  let repetitions = rows.map(row => int(row.at(col("n_repetitions")))).dedup()
-  assert.eq(repetitions.len(), 1)
-  let methods = (
-    ("logistic_regression", [Logistic Regression]),
-    ("decision_tree", [Decision Tree]),
-    ("random_forest", [Random Forest]),
-  )
-  let values = methods.map(((model, label)) => {
-    let row = rows.find(row => row.at(col("model")) == model)
-    (model: model, label: label,
-      bias: float(row.at(col("squared_bias_proxy"))),
-      variance: float(row.at(col("prediction_variance"))))
-  })
-  let tree-variance = values.find(row => row.model == "decision_tree").variance
-  let forest-variance = values.find(row => row.model == "random_forest").variance
-  let variance-reduction = (tree-variance - forest-variance) / tree-variance * 100
-  let bias-color = report-palette.blue
-  let variance-color = report-palette.red
-  let components = values.map(row => (row.bias, row.variance)).flatten()
-  let first-exponent = calc.floor(calc.log(calc.min(..components), base: 10))
-  let last-exponent = calc.ceil(calc.log(calc.max(..components), base: 10))
-  let chart-width = 13.5
-  let chart-top = values.len() * .76
-  let x(value) = chart-width * (calc.log(value, base: 10) - first-exponent) / (last-exponent - first-exponent)
-  let fixed-decimals(value, digits) = {
-    let digits-text = str(int(calc.round(value * calc.pow(10, digits))))
-    let padded = "0" * calc.max(0, digits + 1 - digits-text.len()) + digits-text
-    let split-at = padded.len() - digits
-    padded.slice(0, split-at) + "." + padded.slice(split-at)
-  }
-
-  [
-    #figure(
-      align(center, stack(
-        dir: ttb,
-        spacing: 3pt,
-        cetz.canvas(length: 8mm, {
-          import cetz.draw: *
-          for exponent in range(first-exponent, last-exponent + 1) {
-            let value = calc.pow(10, exponent)
-            let position = x(value)
-            let label = if exponent < 0 { fixed-decimals(value, -exponent) } else { str(int(value)) }
-            line((position, 0), (position, chart-top), stroke: .45pt + report-palette.light-gray)
-            line((position, 0), (position, -.10), stroke: .55pt + black)
-            content((position, -.18), text(size: 7pt, label), anchor: "north")
-          }
-          for (index, row) in values.enumerate() {
-            let y = chart-top - (index + .5) * .76
-            let bias-x = x(row.bias)
-            let variance-x = x(row.variance)
-            content((-.23, y), text(size: 8pt, row.label), anchor: "east")
-            line((variance-x, y), (bias-x, y), stroke: .6pt + report-palette.slate-gray)
-            circle((bias-x, y), radius: .10, fill: bias-color, stroke: none)
-            rect((variance-x - .09, y - .09), (variance-x + .09, y + .09), fill: variance-color, stroke: none)
-            content((bias-x, y + .16), text(size: 7pt, fixed-decimals(row.bias, 6)), anchor: "south")
-            content((variance-x, y + .16), text(size: 7pt, fixed-decimals(row.variance, 6)), anchor: "south")
-          }
-          line((0, chart-top), (0, 0), (chart-width, 0), stroke: .6pt + black)
-          content((chart-width / 2, -.62), text(size: 8pt, [Error component (log scale)]), anchor: "north")
-        }),
-        grid(
-          columns: (auto, auto),
-          column-gutter: 14pt,
-          text(size: 7pt)[#text(fill: bias-color, "●") Squared bias proxy],
-          text(size: 7pt)[#text(fill: variance-color, "■") Prediction variance],
-        ),
-      )),
-      caption: [
-        *Bias–variance analysis.* Squared bias proxy and prediction variance
-        across fund-level bootstrap repetitions, displayed on a common logarithmic
-        scale. Random Forest reduces prediction variance by
-        #fixed-decimals(variance-reduction, 1)% compared with Decision Tree while
-        maintaining a similar squared bias proxy. The squared bias proxy cannot
-        distinguish true squared bias from irreducible outcome noise.
-        #metadata(repetitions.first()) <draft-bootstrap-repetitions>
-      ],
-    ) <fig:draft-bias-variance>
-  ]
-}
 
 #figure(
   {
