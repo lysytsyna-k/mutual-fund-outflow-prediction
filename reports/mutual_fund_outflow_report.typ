@@ -182,7 +182,10 @@ the subsequent quarter.
     table.hline(),
   ),
   caption: [
-    These are actual SEC N-PORT mutual-fund records. Report dates are from the SUBMISSION table; sales, redemptions, and reinvestments are quarterly sums of the three reported monthly values. Monetary values are rounded to millions or billions for display.
+    These records illustrate raw SEC N-PORT mutual-fund filings before filtering
+    for the final modeling dataset. Report dates come from the SUBMISSION table.
+    Sales, redemptions, and reinvestments sum the three reported monthly values.
+    Monetary values are shown in millions or billions of U.S. dollars.
   ],
   placement: auto,
   scope: "parent",
@@ -612,26 +615,32 @@ period encompassing different market environments.
 #context counter(figure.where(kind: "draft-figure")).update(counter(figure.where(kind: image)).get().first())
 #set figure(kind: "draft-figure", supplement: [*Figure*], numbering: number => strong(str(number)))
 
+#let tuning-fields = (
+  logistic_regression: ("regularization", "c", "clip_ratios", "class_weight"),
+  decision_tree: ("max_depth", "min_samples_leaf", "class_weight"),
+  random_forest: ("n_estimators", "max_depth", "min_samples_leaf", "max_features", "class_weight"),
+)
+
+#let tuning-results(model) = {
+  let data = csv("/results/tuning/" + model + "_cv.csv")
+  let header = data.first()
+  let columns = tuning-fields.at(model).map(field => header.position(value => value == field))
+  let ap-column = header.position(value => value == "average_precision")
+  let rows = data.slice(1)
+  let configuration(row) = columns.map(index => row.at(index))
+  let configs = rows.map(configuration).dedup()
+  configs.map(config => {
+    let scores = rows.filter(row => configuration(row) == config)
+      .map(row => float(row.at(ap-column)))
+    (config: config, ap: scores.sum() / scores.len())
+  }).sorted(key: row => row.ap).rev()
+}
+
 #figure(
   {
-    let tuning-results(model, fields) = {
-      let data = csv("/results/tuning/" + model + "_cv.csv")
-      let header = data.first()
-      let columns = fields.map(field => header.position(value => value == field))
-      let ap-column = header.position(value => value == "average_precision")
-      let rows = data.slice(1)
-      let configuration(row) = columns.map(index => row.at(index))
-      let configs = rows.map(configuration).dedup()
-      configs.map(config => {
-        let scores = rows.filter(row => configuration(row) == config)
-          .map(row => float(row.at(ap-column)))
-        (config: config, ap: scores.sum() / scores.len())
-      }).sorted(key: row => row.ap).rev()
-    }
-
-    let lr = tuning-results("logistic_regression", ("regularization", "c", "clip_ratios", "class_weight"))
-    let dt = tuning-results("decision_tree", ("max_depth", "min_samples_leaf", "class_weight"))
-    let rf = tuning-results("random_forest", ("n_estimators", "max_depth", "min_samples_leaf", "max_features", "class_weight"))
+    let lr = tuning-results("logistic_regression")
+    let dt = tuning-results("decision_tree")
+    let rf = tuning-results("random_forest")
     let lr-best = lr.first()
     let dt-best = dt.first()
     let rf-best = rf.first()
@@ -1265,3 +1274,225 @@ period encompassing different market environments.
     false positive rate.
   ],
 ) <fig:draft-test-confusion-matrices>
+
+#pagebreak(weak: true)
+
+= Tables — Draft
+
+#{
+  // Regenerate with: python notebooks/03_feature_engineering.py --export-split-summary
+  let data = csv("dataset_splits.csv")
+  let header = data.first()
+  let col(name) = header.position(field => field == name)
+  let labels = (Train: [Training], Validation: [Validation], Test: [Test])
+  let splits = data.slice(1).map(row => (
+    name: labels.at(row.at(col("split"))),
+    first: row.at(col("filing_start")),
+    last: row.at(col("filing_end")),
+    observations: int(row.at(col("observations"))),
+    positives: int(row.at(col("positive_count"))),
+  ))
+  let total = (
+    name: [Total],
+    first: splits.map(split => split.first).sorted().first(),
+    last: splits.map(split => split.last).sorted().last(),
+    observations: splits.map(split => split.observations).sum(),
+    positives: splits.map(split => split.positives).sum(),
+  )
+  let format-count(count) = {
+    let digits = str(count)
+    range(digits.len()).map(index => {
+      if index > 0 and calc.rem(digits.len() - index, 3) == 0 { "," }
+      digits.at(index)
+    }).join()
+  }
+  let format-row(split) = {
+    let tenths = int(calc.round(split.positives / split.observations * 1000))
+    let whole = calc.floor(tenths / 10)
+    (split.name, [#(split.first) to #(split.last)], [#format-count(split.observations)],
+      [#whole.#(tenths - whole * 10)%])
+  }
+  [
+    #figure(
+      table(
+        columns: (auto, auto, auto, auto),
+        align: (left, left, right, right),
+        inset: (x: 7pt, y: 3pt),
+        stroke: none,
+        table.hline(),
+        table.header([*Dataset*], [*Filing date range*], [*Observations*], [*Positive class prevalence*]),
+        table.hline(stroke: .5pt),
+        ..splits.map(format-row).flatten(),
+        ..format-row(total).map(strong),
+        table.hline(),
+      ),
+      kind: table,
+      numbering: "I",
+      caption: [*Chronological dataset splits and positive class prevalence.*],
+    ) <tab:draft-dataset-splits>
+  ]
+}
+
+#figure(
+  {
+    let methods = (
+      ("logistic_regression", [Logistic Regression]),
+      ("decision_tree", [Decision Tree]),
+      ("random_forest", [Random Forest]),
+    )
+    let labels = (
+      regularization: [Penalty type],
+      c: [$C$],
+      clip_ratios: [Ratio clipping],
+      class_weight: [Class weight],
+      n_estimators: [Number of trees],
+      max_depth: [Maximum depth],
+      min_samples_leaf: [Minimum leaf size],
+      max_features: [Maximum features],
+    )
+    let stability = csv("/results/tuning/random_forest_tree_count_stability.csv")
+    let tree-column = stability.first().position(field => field == "n_estimators")
+    let stability-max = calc.max(..stability.slice(1).map(row => int(row.at(tree-column))))
+    let numeric-fields = ("c", "n_estimators", "max_depth", "min_samples_leaf")
+    let display-value(field, value) = {
+      if field == "c" { str(float(value)) }
+      else if field == "clip_ratios" { if value == "True" { "On" } else { "Off" } }
+      else if field == "max_depth" and value == "None" { "Unlimited" }
+      else if field == "max_features" and value == "sqrt" { "Square root" }
+      else if field == "class_weight" and value == "balanced" { "Balanced" }
+      else { value }
+    }
+    let levels(configs, index, field) = {
+      let values = configs.map(config => config.at(index)).dedup()
+      if field in numeric-fields {
+        let finite = values.filter(value => value != "None").sorted(key: float)
+        finite + values.filter(value => value == "None")
+      } else {
+        values.sorted()
+      }
+    }
+
+    table(
+      columns: (auto, auto, auto, auto),
+      align: left,
+      inset: (x: 7pt, y: 2.5pt),
+      stroke: none,
+      table.hline(),
+      table.header([*Model*], [*Hyperparameter*], [*Search space*], [*Selected value*]),
+      table.hline(stroke: .5pt),
+      ..methods.map(((model, title)) => {
+        let fields = tuning-fields.at(model)
+        let configs = tuning-results(model).map(row => row.config)
+        let selected = configs.first()
+        let forest = model == "random_forest"
+        let candidates = configs
+        let tree-counts = ()
+        let promoted-count = 0
+        if forest {
+          tree-counts = levels(configs, 0, "n_estimators")
+          candidates = configs.filter(config => config.first() == tree-counts.first())
+          promoted-count = configs.filter(config => config.first() != tree-counts.first())
+            .map(config => config.slice(1)).dedup().len()
+        }
+        let strategy = if forest {
+          [Two-stage search#linebreak()#candidates.len() structures sampled#linebreak()
+           #configs.len() evaluated total]
+        } else {
+          [Grid search#linebreak()#configs.len() configurations]
+        }
+        (
+          table.cell(rowspan: fields.len(), align: left + horizon)[
+            #strong(title)#linebreak()#text(size: 7.5pt, strategy)
+          ],
+          ..fields.enumerate().map(((index, field)) => {
+            let search-space = if field == "n_estimators" {
+              [Stage 1 — #tree-counts.first() trees#linebreak()
+               Stage 2 — #tree-counts.slice(1).join(", ") trees (#promoted-count promoted)#linebreak()
+               Stability check — up to #stability-max trees]
+            } else {
+              levels(candidates, index, field).map(value => display-value(field, value)).join(", ")
+            }
+            (labels.at(field), search-space, display-value(field, selected.at(index)))
+          }).flatten(),
+          table.hline(stroke: .5pt),
+        )
+      }).flatten(),
+    )
+  },
+  kind: table,
+  numbering: "I",
+  caption: [
+    *Hyperparameter search spaces and selected configurations.* Configurations
+    were selected by maximizing mean average precision across chronological
+    cross-validation folds.
+  ],
+) <tab:draft-hyperparameter-search>
+
+#figure(
+  {
+    let data = csv("/results/analysis/final_evaluation_metrics.csv")
+    let header = data.first()
+    let col(name) = header.position(field => field == name)
+    let rows = data.slice(1)
+    let methods = (
+      ("dummy_classifier", [Dummy]),
+      ("historical_outflow", [Historical Outflow]),
+      ("logistic_regression", [Logistic Regression]),
+      ("decision_tree", [Decision Tree]),
+      ("random_forest", [Random Forest]),
+    )
+    let splits = (("validation", [Validation]), ("test", [Test]))
+    let metrics = (
+      ("Average Precision", [Average precision]),
+      ("ROC-AUC", [ROC-AUC]),
+      ("Precision", [Precision]),
+      ("Recall", [Recall]),
+      ("F1", [F1-score]),
+    )
+    let results = methods.map(((model, model-label)) => (
+      label: model-label,
+      scores: splits.map(((split, _)) => {
+        let row = rows.find(row => row.at(col("model")) == model and row.at(col("split")) == split)
+        metrics.map(((field, _)) => float(row.at(col(field))))
+      }),
+    ))
+    let best-by-split = splits.enumerate().map(((split-index, _)) =>
+      metrics.enumerate().map(((metric-index, _)) =>
+        calc.max(..results.map(result => result.scores.at(split-index).at(metric-index)))))
+    let format-score(value) = {
+      let parts = str(calc.round(value, digits: 4)).split(".")
+      let fraction = parts.at(1, default: "")
+      parts.first() + "." + fraction + "0" * (4 - fraction.len())
+    }
+
+    table(
+      columns: (auto, auto, auto, auto, auto, auto, auto),
+      align: (left, left, right, right, right, right, right),
+      inset: (x: 7pt, y: 2.5pt),
+      stroke: none,
+      table.hline(),
+      table.header([*Model*], [*Dataset*], ..metrics.map(((_, label)) => strong(label))),
+      table.hline(stroke: .5pt),
+      ..results.map(result => (
+        table.cell(rowspan: splits.len(), align: left + horizon, result.label),
+        ..splits.enumerate().map(((split-index, (_, label))) => (
+          label,
+          ..result.scores.at(split-index).enumerate().map(((metric-index, value)) => {
+            let formatted = format-score(value)
+            if value == best-by-split.at(split-index).at(metric-index) { strong(formatted) }
+            else { formatted }
+          }),
+        )).flatten(),
+      )).join((table.hline(stroke: .35pt + report-palette.light-gray),)),
+      table.hline(),
+    )
+  },
+  kind: table,
+  numbering: "I",
+  caption: [
+    *Model performance on validation and test sets.* Random Forest achieves the
+    highest average precision, ROC-AUC, and F1-score on both datasets.
+    Bold values indicate the best
+    performance for each metric within each dataset.
+  ],
+) <tab:draft-validation-test-metrics>

@@ -6,6 +6,9 @@ This notebook uses the candidate mutual fund filings from Notebook 02.
 4. Defines a binary target for large next-quarter outflows based on the 90th percentile of the training split.
 5. Constructs candidate predictors from available N-PORT financial variables, covering fund characteristics,
 investor flows, historical trends, and volatility. Excludes identifiers and information unavailable at prediction time.
+
+To export only the report's split summary from the saved modeling dataset:
+python notebooks/03_feature_engineering.py --export-split-summary
 """
 
 import marimo
@@ -421,5 +424,30 @@ def _(Path, connection, feature_groups, mo):
     return (modeling_dataset_path,)
 
 
+@app.function
+def export_dataset_splits():
+    """Export observed filing date ranges and class counts from the saved dataset."""
+    from pathlib import Path
+
+    import pandas as pd
+
+    root = Path(__file__).resolve().parents[1]
+    dataset = root / "data" / "processed" / "modeling_dataset.parquet"
+    output = root / "reports" / "dataset_splits.csv"
+    target = "large_outflow_next_quarter"
+    records = pd.read_parquet(dataset, columns=["split", "FILING_DATE", target])
+    summary = records.groupby("split").agg(
+        filing_start=("FILING_DATE", "min"), filing_end=("FILING_DATE", "max"),
+        observations=(target, "size"), positive_count=(target, "sum"),
+    ).loc[["Train", "Validation", "Test"]]
+    summary.to_csv(output, lineterminator="\n")
+    return output
+
+
 if __name__ == "__main__":
-    app.run()
+    import sys
+
+    if sys.argv[1:] == ["--export-split-summary"]:
+        print(f"Wrote {export_dataset_splits()}")
+    else:
+        app.run()

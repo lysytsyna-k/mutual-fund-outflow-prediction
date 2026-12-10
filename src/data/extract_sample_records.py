@@ -1,7 +1,8 @@
-"""Extract reproducible SEC N-PORT sample records for the proposal."""
+"""Extract reproducible SEC N-PORT samples. Use --report for the report CSV."""
 
 from __future__ import annotations
 
+import argparse
 from decimal import Decimal
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = ROOT / "data" / "raw" / "sec_nport_hf"
 OUTPUT_PATH = ROOT / "proposal" / "sample_records.csv"
+REPORT_OUTPUT_PATH = ROOT / "reports" / "sample_records.csv"
 
 # The Parquet tables have no ETF flag, so use known mutual-fund series IDs
 # rather than inferring fund type from names alone.
@@ -157,16 +159,16 @@ def _csv_value(value: object, *, date: bool = False) -> str:
     return str(value)
 
 
-def export_and_verify(records: pd.DataFrame) -> None:
+def export_and_verify(records: pd.DataFrame, output_path: Path = OUTPUT_PATH) -> None:
     output = records.copy()
     output["report_date"] = output["report_date"].map(
         lambda value: _csv_value(value, date=True)
     )
     for column in CSV_COLUMNS[2:]:
         output[column] = output[column].map(_csv_value)
-    output.to_csv(OUTPUT_PATH, index=False, columns=CSV_COLUMNS)
+    output.to_csv(output_path, index=False, columns=CSV_COLUMNS)
 
-    exported = pd.read_csv(OUTPUT_PATH, dtype=str, keep_default_na=False)
+    exported = pd.read_csv(output_path, dtype=str, keep_default_na=False)
     if tuple(exported.columns) != CSV_COLUMNS or len(exported) != len(records):
         raise ValueError("Generated CSV does not have the expected six columns and five rows")
 
@@ -181,9 +183,12 @@ def export_and_verify(records: pd.DataFrame) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report", action="store_true", help="Write only the report sample CSV.")
+    output_path = REPORT_OUTPUT_PATH if parser.parse_args().report else OUTPUT_PATH
     records = select_records()
-    export_and_verify(records)
-    print(f"Wrote and verified {len(records)} records to {OUTPUT_PATH}")
+    export_and_verify(records, output_path)
+    print(f"Wrote and verified {len(records)} records to {output_path}")
 
 
 if __name__ == "__main__":

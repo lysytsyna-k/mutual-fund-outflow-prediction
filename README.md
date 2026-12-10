@@ -64,6 +64,13 @@ The three tuned models use the thresholds saved with their validation prediction
 7. After all three model runs, run `python -m src.analysis.feature_importance` to combine the saved permutation importance summaries into one CSV.
 8. Run `python -m src.analysis.error_analysis` to align the saved predictions by `SERIES_ID` and `REPORT_DATE` and export classification error, feature, missingness, and cross-model summaries.
 
+## Report data exports
+
+Run these commands from the repository root to refresh the report tables:
+
+- `python notebooks/03_feature_engineering.py --export-split-summary` writes `reports/dataset_splits.csv` from the saved modeling Parquet.
+- `python -m src.data.extract_sample_records --report` writes `reports/sample_records.csv` from the downloaded SEC N-PORT filings.
+
 **Team** — Kateryna Lysytsyna, Maximillian Kildon, and Jenny Morgan
 
 **License** — [MIT License](LICENSE)
