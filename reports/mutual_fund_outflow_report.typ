@@ -786,7 +786,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
 
 The selected models are fitted on the full training dataset and evaluated on both validation and test sets without further tuning. As shown in @tab:draft-validation-test-metrics, all three trained models outperform both baselines across all reported metrics on the validation set. Random Forest achieves the highest average precision, ROC-AUC, and F1-score on both datasets. Its average precision of #performance-decimals(forest-ap("validation"), 4) on validation and #performance-decimals(forest-ap("test"), 4) on test represents improvements of #performance-decimals(forest-ap-gain("validation"), 1)% and #performance-decimals(forest-ap-gain("test"), 1)%, respectively, over the historical outflow baseline.
 
-Average precision increases from validation to test for Decision Tree and Random Forest, while Logistic Regression performs slightly worse and falls below the historical outflow baseline. All three models achieve higher ROC-AUC on the test set, but their precision, recall, and F1-score decrease despite better ranking performance.
+Average precision increases from validation to test for Decision Tree and Random Forest, while Logistic Regression performs slightly worse and falls below the historical outflow baseline. All three models achieve higher ROC-AUC on the test set, while their precision, recall, and F1-score decrease at the selected classification thresholds.
 
 #figure(
   {
