@@ -114,57 +114,45 @@ subsequent quarter.
 
 = Input Data
 
+#let input-stats = csv("dataset_summary.csv").slice(1).to-dict()
+#let input-observations = csv("dataset_splits.csv", row-type: dictionary).map(
+  row => int(row.observations),
+).sum()
+#let input-count(count) = {
+  let digits = str(count)
+  range(digits.len()).map(index => {
+    if index > 0 and calc.rem(digits.len() - index, 3) == 0 { "," }
+    digits.at(index)
+  }).join()
+}
+
 == Data Sources
 
-We use publicly available Form N-PORT data published by the
-U.S. Securities and Exchange Commission (SEC) @sec_nport,
-downloaded in Parquet format from a community-maintained
-Hugging Face mirror @hf_nport. N-PORT contains reports for
-registered investment funds, including mutual funds and
-exchange-traded funds (ETFs); therefore, *not every downloaded
-record is an eligible mutual fund*.
+We use publicly available Form N-PORT data published by the U.S. Securities and Exchange Commission (SEC) @sec_nport, downloaded in Parquet format from a community-maintained Hugging Face mirror @hf_nport. N-PORT contains reports for registered investment funds, including mutual funds and exchange-traded funds (ETFs).
+We use two N-PORT tables:
 
-The initial analysis uses two tables:
+- `FUND_REPORTED_INFO`: financial values such as net assets, sales, redemptions, and reinvestments, as well as fund identifiers.
+- `SUBMISSION`: filing metadata, including accession numbers, report dates, filing dates, and submission types.
 
-- *FUND_REPORTED_INFO*: financial values such as net assets,
-  total assets, sales, redemptions, and reinvestments.
-- *SUBMISSION*: filing metadata, including accession number
-  and filing/report dates.
+We join these tables using `ACCESSION_NUMBER`, which identifies an SEC submission. The downloaded data covers 2023–2025 and contains #input-count(input-stats.at("raw_record_count")) records in each table across #input-count(input-stats.at("partition_count")) quarterly partitions.
+We also use SEC Form N-CEN filings @sec_ncen from 2025 to identify traditional mutual funds. The extracted classification dataset contains #input-count(input-stats.at("ncen_record_count")) records covering #input-count(input-stats.at("ncen_series_count")) distinct fund series. We link this information to N-PORT using `SERIES_ID`.
+@tab:sample-records shows examples of N-PORT records before filtering and feature engineering.
 
-We link these tables using `ACCESSION_NUMBER`, which identifies
-an SEC submission.
+== Data Preparation
 
-Our preliminary download covers 2023-2025 and contains 156,083
-records in each of the two tables across twelve quarterly source
-partitions. The local Parquet view reports 49 columns for
-`FUND_REPORTED_INFO` and 9 for `SUBMISSION`, including the two
-source-partition fields `year` and `quarter`; the underlying SEC
-tables have 47 and 7 columns respectively. The downloaded
-`SUBMISSION` filing-date range is January 3, 2023 through
-December 31, 2025. No repeated `ACCESSION_NUMBER` values were
-found in this initial downloaded selection.
+We identify individual funds using `SERIES_ID` and group filings by fund and report date. When multiple filings exist for the same report date, we retain the latest usable filing, including amendments. After resolving repeated filings and removing records with invalid identifiers or report dates, #input-count(input-stats.at("finalized_record_count")) observations remain.
+We use N-CEN classifications to exclude ETFs, exchange-traded managed funds, other ineligible fund types, and funds with unknown or conflicting classifications. This reduces the dataset to #input-count(input-stats.at("eligible_record_count")) observations across #input-count(input-stats.at("eligible_series_count")) fund series.
 
-These numbers describe *filings before cleaning*, not distinct
-funds or the final modeling sample.
+Quarterly sales, redemptions, and reinvestments are calculated by summing the three reported monthly values. Monthly redemptions are converted to absolute values before aggregation. Quarterly net outflow is calculated as redemptions minus sales and reinvestments.
+To construct the next-quarter outcome, we require the subsequent report to be between 60 and 120 days after the current report, with an available outflow rate. The current filing must also precede the subsequent report date. Historical predictors are restricted to financial information filed on or before the current filing date, including the information used to calculate their denominators.
 
-== Modeling Dataset
+== Feature Engineering and Modeling Dataset
 
-We use `SERIES_ID` to identify individual funds and supplement
-the N-PORT data with SEC Form N-CEN classification information
-to identify traditional mutual funds. After reconciling repeated
-and amended filings and filtering by fund type, the resulting
-modeling dataset contains 68,485 observations across 7,968
-distinct mutual funds.
+We construct #input-count(input-stats.at("feature_count")) predictors describing fund characteristics and historical investor behavior. These include fund size and asset growth, quarterly investor activity, current and prior outflow rates, rolling averages, outflow volatility, changes in flow rates, consecutive periods of net outflow, reporting quarter, and available reporting history.
+Some features require several consecutive reports and are therefore unavailable for observations with insufficient history. Overall, #(input-stats.at("missing_observation_percentage"))% of observations have at least one missing predictor. The highest missingness occurs in the three-quarter rolling mean and volatility features, both at #(input-stats.at("maximum_feature_missingness"))%. Missing values are retained in the modeling dataset and handled during model preprocessing.
 
-Each observation contains 21 predictive features capturing
-fund size, investor activity, current and historical outflow
-rates, changes in investor behavior, outflow volatility,
-seasonality, and reporting history. The binary target indicates
-whether a fund experiences an unusually large net outflow in
-the subsequent quarter.
-
-// TODO: Include the total number of observations and
-// distinct mutual funds in the final modeling dataset.
+After applying the outcome eligibility rules and chronological split restrictions, the final modeling dataset contains #input-count(input-observations) observations across #input-count(input-stats.at("final_series_count")) distinct fund series.
+One limitation is that fund eligibility is determined retrospectively using 2025 N-CEN filings. Additionally, selecting the latest filing version can make some historical values unavailable at earlier prediction dates, even when an original filing existed.
 
 #let sample-records = csv("sample_records.csv").slice(1)
 
@@ -207,10 +195,7 @@ the subsequent quarter.
     table.hline(),
   ),
   caption: [
-    These records illustrate raw SEC N-PORT mutual-fund filings before filtering
-    for the final modeling dataset. Report dates come from the SUBMISSION table.
-    Sales, redemptions, and reinvestments sum the three reported monthly values.
-    Monetary values are shown in millions or billions of U.S. dollars.
+    Sample N-PORT records before filtering. Monetary values are shown in millions or billions of U.S. dollars.
   ],
   placement: auto,
   scope: "parent",
