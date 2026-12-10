@@ -1145,47 +1145,99 @@ Logistic Regression relies more on monetary flow amounts, with net outflow produ
 
 == Error Analysis
 
-To better understand the additional predictive value of
-Random Forest, we compare its predictions with those of
-the historical outflow baseline. Random Forest correctly
-identifies 138 large-outflow events missed by the baseline,
-while the baseline identifies only 30 events missed by
-Random Forest.
+#let error-models = (
+  ("logistic_regression", [(a) Logistic Regression]),
+  ("decision_tree", [(b) Decision Tree]),
+  ("random_forest", [(c) Random Forest]),
+)
+#let error-test = performance-metrics.filter(row => row.split == "test")
+#let error-positives-missed(model) = {
+  let row = error-test.find(row => row.model == model)
+  let missed = int(row.fn)
+  performance-decimals(100 * missed / (missed + int(row.tp)), 1)
+}
+#let validation-error-records = csv(
+  "/results/error_analysis/cross_model_error_comparison.csv", row-type: dictionary,
+)
+#let validation-shared-errors = validation-error-records.filter(
+  row => int(row.models_incorrect) == error-models.len(),
+)
+#let validation-shared-misses = validation-shared-errors.filter(row => row.actual_label == "1").len()
+#let validation-positive-count = validation-error-records.filter(row => row.actual_label == "1").len()
+#let forest-current-outflow = csv(
+  "/results/error_analysis/random_forest_error_feature_summary.csv", row-type: dictionary,
+).find(row => row.feature == "current_outflow_rate")
+#let error-missing-difference = calc.max(..error-models.map(((model, _)) => {
+  let rows = csv("/results/error_analysis/" + model + "_missing_feature_summary.csv", row-type: dictionary)
+  calc.max(..rows.map(row => calc.max(calc.abs(float(row.FP_minus_TN)), calc.abs(float(row.FN_minus_TP)))))
+}))
+
+We compare the types of errors made by the three models and examine whether incorrectly classified observations share common characteristics. @fig:draft-test-confusion-matrices compares the classification errors on the test set. Logistic Regression produces the fewest false positives (#input-count(int(error-test.find(row => row.model == "logistic_regression").fp))) but misses #error-positives-missed("logistic_regression")% of actual large-outflow events. Random Forest reduces this proportion to #error-positives-missed("random_forest")%, although it produces more false positives (#input-count(int(error-test.find(row => row.model == "random_forest").fp))). Decision Tree falls between the two models in both types of errors.
+
+On the validation set, all three models misclassify #input-count(validation-shared-errors.len()) of the same observations, including #input-count(validation-shared-misses) actual large-outflow events. These account for #performance-decimals(100 * validation-shared-misses / validation-positive-count, 1)% of all positive cases in the validation set. Across the three models, false positives tend to have higher current and prior outflow rates than true negatives. For example, the median current outflow rate for Random Forest's false positives is #performance-decimals(100 * float(forest-current-outflow.FP), 2)%, compared with #(performance-decimals(100 * float(forest-current-outflow.TN), 2).replace("-", "−"))% for true negatives. False negatives generally have lower historical outflow rates than correctly identified positive cases. Large outflows without substantial preceding withdrawals appear to be particularly difficult to predict.
+
+We compare the proportion of missing values for each feature between false positives and true negatives, and between false negatives and true positives. The largest absolute difference across all three models is only #performance-decimals(100 * error-missing-difference, 1) percentage points. We find no clear pattern linking feature missingness to classification errors.
 
 #figure(
-  table(
-    columns: (1fr, auto, auto),
-    align: (left, center, center),
-    inset: 4pt,
-    stroke: none,
-    table.hline(),
-    table.header(
-      [*Median Feature Value*],
-      [*RF Only*],
-      [*Neither*],
-    ),
-    table.hline(),
-    [Observations], [138], [457],
-    [Current outflow rate], [-0.14%], [-1.57%],
-    [Current redemption rate], [22.57%], [6.48%],
-    [Prior outflow rate], [8.00%], [1.78%],
-    [Outflow volatility (3Q)], [11.70%], [3.78%],
-    table.hline(),
-  ),
-  caption: [Characteristics of actual large-outflow events
-    missed by the historical baseline, grouped by whether
-    Random Forest correctly identified them.],
-) <tab-error-comparison>
+  cetz.canvas(length: 1pt, {
+    import cetz.draw: *
+    let classes = ([P], [N])
+    let cell-width = 27
+    let cell-height = 23
+    let matrix-width = 2 * cell-width
+    let matrix-top = 2 * cell-height
+    let pitch = 73
+    let total-width = (error-models.len() - 1) * pitch + matrix-width
+    let shade(rate) = color.mix((white, (1 - rate) * 100%), (report-palette.blue, rate * 100%))
 
-As shown in @tab-error-comparison, large-outflow events
-identified only by Random Forest are associated with
-substantially higher current redemption rates, prior
-outflow rates, and historical outflow volatility than
-events missed by both models. Despite experiencing
-median current net inflows, these observations exhibit
-other indicators of outflow risk. This suggests that
-Random Forest can identify risks that are not apparent
-from current net outflow rates alone.
+    content((total-width / 2, matrix-top + 32), text(size: 8pt, [Predicted class]))
+    content((-21, matrix-top / 2), text(size: 8pt, [Actual class]), angle: 90deg)
+    for (index, label) in classes.enumerate() {
+      content((-5, (1.5 - index) * cell-height), text(size: 7pt, label), anchor: "east")
+    }
+    for (index, (model, title)) in error-models.enumerate() {
+      let left = index * pitch
+      let row = error-test.find(row => row.model == model)
+      let counts = (("tp", "fn"), ("fp", "tn"))
+        .map(fields => fields.map(field => int(row.at(field))))
+      content((left + matrix-width / 2, matrix-top + 19), text(size: 7.5pt, weight: "bold", title))
+      for (column, label) in classes.enumerate() {
+        content((left + (column + .5) * cell-width, matrix-top + 6), text(size: 7pt, label))
+      }
+      for (row-index, actual) in counts.enumerate() {
+        for (column-index, count) in actual.enumerate() {
+          let rate = count / actual.sum()
+          let x = left + column-index * cell-width
+          let y = (1 - row-index) * cell-height
+          let ink = if rate >= .78 { white } else { black }
+          rect((x, y), (x + cell-width, y + cell-height), fill: shade(rate),
+            stroke: .4pt + report-palette.light-gray)
+          content((x + cell-width / 2, y + cell-height / 2), align(center)[
+            #text(size: 9pt, fill: ink, weight: "bold", input-count(count))
+            #linebreak()
+            #text(size: 7pt, fill: ink)[#performance-decimals(100 * rate, 1)%]
+          ])
+        }
+      }
+    }
+
+    let scale-width = 130
+    let scale-left = (total-width - scale-width) / 2
+    let scale-right = scale-left + scale-width
+    let steps = 50
+    let step-width = scale-width / steps
+    for index in range(steps) {
+      rect((scale-left + index * step-width, -10), (scale-left + (index + 1) * step-width, -6),
+        fill: shade((index + .5) / steps), stroke: none)
+    }
+    rect((scale-left, -10), (scale-right, -6), fill: none, stroke: .45pt + report-palette.light-gray)
+    content((scale-left, -12), text(size: 7pt, [0%]), anchor: "north")
+    content((scale-right, -12), text(size: 7pt, [100%]), anchor: "north")
+    content((total-width / 2, -12), text(size: 7pt, [Percentage within actual class]), anchor: "north")
+  }),
+  caption: [Test set confusion matrices. Percentages are normalized by actual class. P = positive; N = negative.],
+  gap: 3pt,
+) <fig:draft-test-confusion-matrices>
 
 == Individual Record Analysis
 
@@ -1264,103 +1316,6 @@ period encompassing different market environments.
 #bibliography("refs.bib", style: "ieee")
 
 #set page(columns: 1)
-
-= Figures — Draft
-
-#context counter(figure.where(kind: "draft-figure")).update(counter(figure.where(kind: image)).get().first())
-#set figure(kind: "draft-figure", supplement: [*Figure*], numbering: number => strong(str(number)))
-
-#figure(
-  {
-    let data = csv("/results/analysis/final_evaluation_metrics.csv")
-    let header = data.first()
-    let col(name) = header.position(field => field == name)
-    let test = data.slice(1).filter(row => row.at(col("split")) == "test")
-    let methods = (
-      ("logistic_regression", [(a) Logistic Regression]),
-      ("decision_tree", [(b) Decision Tree]),
-      ("random_forest", [(c) Random Forest]),
-    )
-    let classes = ([Positive], [Negative])
-    let cell-size = 1.55
-    let shade(rate) = color.mix((white, (1 - rate) * 100%), (report-palette.blue, rate * 100%))
-    let format-count(count) = {
-      let digits = str(count)
-      range(digits.len()).map(index => {
-        if index > 0 and calc.rem(digits.len() - index, 3) == 0 { "," }
-        digits.at(index)
-      }).join()
-    }
-
-    let matrix-panel(model, title) = {
-      let row = test.find(row => row.at(col("model")) == model)
-      let counts = (("tp", "fn"), ("fp", "tn"))
-        .map(fields => fields.map(field => int(row.at(col(field)))))
-      align(center, stack(
-        dir: ttb,
-        spacing: 3pt,
-        text(size: 8pt, weight: "bold", title),
-        cetz.canvas(length: 8mm, {
-          import cetz.draw: *
-          let matrix-top = 2 * cell-size
-          content((cell-size, matrix-top + .76), text(size: 7pt, [Predicted class]))
-          content((-1.78, cell-size), text(size: 7pt, [Actual class]), angle: 90deg)
-          for (index, label) in classes.enumerate() {
-            content(((index + .5) * cell-size, matrix-top + .28), text(size: 7pt, label))
-            content((-.13, (1.5 - index) * cell-size), text(size: 7pt, label), anchor: "east")
-          }
-          for (row-index, actual) in counts.enumerate() {
-            for (column-index, count) in actual.enumerate() {
-              let rate = count / actual.sum()
-              let percentage = int(calc.round(rate * 1000))
-              let whole = calc.floor(percentage / 10)
-              let tenth = percentage - 10 * whole
-              let x = column-index * cell-size
-              let y = (1 - row-index) * cell-size
-              let ink = if rate >= .78 { white } else { black }
-              rect((x, y), (x + cell-size, y + cell-size), fill: shade(rate),
-                stroke: .4pt + report-palette.light-gray)
-              content((x + cell-size / 2, y + cell-size / 2), align(center)[
-                #text(size: 9pt, fill: ink, weight: "bold", format-count(count))
-                #linebreak()
-                #text(size: 7pt, fill: ink)[#whole.#tenth%]
-              ])
-            }
-          }
-        }),
-      ))
-    }
-
-    grid(
-      columns: (1fr, 1fr, 1fr),
-      column-gutter: 4pt,
-      align: top,
-      ..methods.map(((model, title)) => matrix-panel(model, title)),
-    )
-    v(1pt)
-    align(center, cetz.canvas(length: 8mm, {
-      import cetz.draw: *
-      let width = 5.0
-      let steps = 50
-      for index in range(steps) {
-        rect((index * width / steps, 0), ((index + 1) * width / steps, .20),
-          fill: shade((index + .5) / steps), stroke: none)
-      }
-      rect((0, 0), (width, .20), fill: none, stroke: .45pt + report-palette.light-gray)
-      content((0, -.12), text(size: 7pt, [0%]), anchor: "north")
-      content((width, -.12), text(size: 7pt, [100%]), anchor: "north")
-      content((width / 2, -.12), text(size: 7pt, [Percentage within actual class]), anchor: "north")
-    }))
-  },
-  caption: [
-    *Test set confusion matrices.* Observation counts and percentages
-    normalized by actual class. Random Forest detects the largest proportion
-    of positive cases among the three trained models, at the cost of a higher
-    false positive rate.
-  ],
-) <fig:draft-test-confusion-matrices>
-
-#pagebreak(weak: true)
 
 = Tables — Draft
 
