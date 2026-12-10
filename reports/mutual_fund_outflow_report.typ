@@ -71,21 +71,46 @@ characteristics and investor flows reported in publicly available
 SEC filings can help predict unusually large net outflows in a
 subsequent quarter.
 
-Our results demonstrate that machine learning can improve
-the prediction of unusually large mutual fund outflows
-beyond simple historical prediction rules. Random Forest
-achieved the strongest performance on the validation set,
-with an average precision of 0.342, approximately 62%
-higher than the historical outflow baseline. All three
-trained models outperformed both baselines.
+#{
+  let data = csv("../results/analysis/final_evaluation_metrics.csv")
+  let header = data.first()
+  let col(name) = header.position(field => field == name)
+  let rf-test-ap = float(data.slice(1).find(row =>
+    row.at(col("model")) == "random_forest" and row.at(col("split")) == "test"
+  ).at(col("Average Precision")))
+  let historical-test-ap = float(data.slice(1).find(row =>
+    row.at(col("model")) == "historical_outflow" and row.at(col("split")) == "test"
+  ).at(col("Average Precision")))
+  let rf-relative-improvement = (rf-test-ap - historical-test-ap) / historical-test-ap * 100
 
-Further analysis revealed that recent redemption activity
-and historical outflow behavior are particularly informative
-predictors. Random Forest correctly identified 138
-large-outflow events missed by the historical baseline,
-demonstrating the potential value of incorporating
-additional fund characteristics when assessing future
-outflow risk.
+  let variance-data = csv("../results/analysis/bias_variance_summary.csv")
+  let variance-header = variance-data.first()
+  let variance-col(name) = variance-header.position(field => field == name)
+  let variance-rows = variance-data.slice(1)
+  let decision-tree-variance = float(variance-rows.find(row =>
+    row.at(variance-col("model")) == "decision_tree"
+  ).at(variance-col("prediction_variance")))
+  let random-forest-variance = float(variance-rows.find(row =>
+    row.at(variance-col("model")) == "random_forest"
+  ).at(variance-col("prediction_variance")))
+  let rf-variance-reduction = (decision-tree-variance - random-forest-variance) / decision-tree-variance * 100
+
+  let format-decimals(value, digits) = {
+    let parts = str(calc.round(value, digits: digits)).split(".")
+    let fraction = parts.at(1, default: "")
+    parts.first() + "." + fraction + "0" * (digits - fraction.len())
+  }
+
+  [
+    We trained three models: Logistic Regression, Decision Tree, and Random Forest, and compared their performance against two baselines. Random Forest achieved the highest average precision on both the validation and test sets. Its average precision on the test set was #format-decimals(rf-test-ap, 3), which was #calc.round(rf-relative-improvement, digits: 0)% higher than that of the historical outflow baseline. However, all three trained models missed more than half of the actual large-outflow events on the test set at their selected classification thresholds.
+  ]
+
+  parbreak()
+
+  [
+    We also examined how model complexity affects performance and which features are most useful for prediction. Increasing tree depth beyond the selected values in both tree-based models improved training performance but did not improve mean cross-validation average precision. Random Forest also had #format-decimals(rf-variance-reduction, 1)% lower prediction variance than Decision Tree in our bootstrap analysis. Among the most important predictors were recent redemptions and past outflow rates.
+  ]
+}
 
 = Input Data
 
