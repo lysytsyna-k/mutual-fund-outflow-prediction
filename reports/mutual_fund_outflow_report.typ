@@ -203,28 +203,30 @@ One limitation is that fund eligibility is determined retrospectively using 2025
 
 = Problem
 
-The task is *binary classification*: for each eligible fund,
-use historical information available at a prediction date to
-estimate whether a *subsequent quarter* will have an unusually
-large *net investor outflow*.
+The task is binary classification: for each eligible fund, we use historical
+information available at the prediction date to estimate whether the next
+reporting quarter will have an unusually large net investor outflow.
 
 Let $R_(i,t)$ be total redemptions, $S_(i,t)$ sales,
 $I_(i,t)$ reinvestments, and $A_(i,t-1)$ the fund's net assets
 in the preceding reporting period, where $i$ identifies a
-fund, and $t$ is the current reporting quarter. We calculate:
+fund, and $t$ is the current reporting period. We calculate:
 
 $
   "Net outflow rate"_(i,t) =
   (R_(i,t) - S_(i,t) - I_(i,t)) / A_(i,t-1)
 $
 
-The subsequent quarter's outcome is labeled *large outflow*
-if its net outflow rate is at or above the 90th percentile
-calculated *only from the training period*. This corresponds
-to a net outflow rate threshold of approximately 6.59%.
-All other eligible outcomes are labeled as negative.
-Scaling by assets allows withdrawals to be compared across
-funds of different sizes.
+#let training-threshold = csv("dataset_splits.csv", row-type: dictionary).find(
+  row => row.split == "Train",
+).training_outflow_threshold
+
+The subsequent quarter's outcome is labeled positive if its net outflow rate is
+at or above the 90th percentile calculated from the training period only. This
+corresponds to a net outflow rate threshold of approximately
+#calc.round(100 * float(training-threshold), digits: 2)%. All other eligible
+outcomes are labeled negative. Normalizing by net assets allows us to compare
+outflows across funds of different sizes.
 
 = Evidence of Success
 
