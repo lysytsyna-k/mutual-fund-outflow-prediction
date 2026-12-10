@@ -1013,10 +1013,12 @@ period encompassing different market environments.
 
 = AI Disclosure
 
-*Codex* was used to assist with:
+*Codex*, *ChatGPT* were used to assist with:
+- Data retrieval
 - Grammar and clarity of the written text
-- Typst formatting
-- Data retrieval.
+- Typst formatting and dynamic values extraction
+- Assistance with code optimization, minor bug fixes, and improvements, code refactoring
+- Help with project advice, such as methodology and model selection.
 
 // TODO: Update this disclosure to accurately reflect all AI assistance used for the final report and project, including ChatGPT.
 
