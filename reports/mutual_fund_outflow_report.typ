@@ -426,7 +426,8 @@ All three models use a shared preprocessing pipeline. Numerical predictors under
 #let tuning-fit-count = tuning-data.values().map(rows => rows.len()).sum()
 #let tuning-fold-count = tuning-data.logistic_regression.map(row => row.fold).dedup().len()
 #let tuning-stability = csv("/results/tuning/random_forest_tree_count_stability.csv", row-type: dictionary)
-#let tuning-solver = csv("/results/analysis/model_fit_diagnostics.csv", row-type: dictionary).filter(
+#let model-fit-diagnostics = csv("/results/analysis/model_fit_diagnostics.csv", row-type: dictionary)
+#let tuning-solver = model-fit-diagnostics.filter(
   row => row.model == "logistic_regression",
 )
 
@@ -676,7 +677,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
   let max-iterations = calc.max(..tuning-solver.map(row => int(row.n_iter)))
   let iteration-limit = calc.max(..tuning-solver.map(row => int(row.max_iter)))
   [
-    To examine convergence, we record the number of iterations required by the Logistic Regression solver. All #tuning-word(tuning-solver.len()) diagnostic fits converge within #max-iterations iterations, well below the limit of #input-count(iteration-limit), without convergence warnings. For Random Forest, we extend the selected configuration to #final-trees trees using #tuning-word(seeds.len()) random seeds across the #tuning-word(folds.len()) chronological folds. Increasing the number of trees from #selected-trees to #final-trees improves mean average precision by only #tuning-ap(mean-ap(final-trees) - mean-ap(selected-trees)) across seeds. The small changes in predicted probabilities observed in @fig:draft-rf-stability remain within the predefined stability tolerances, supporting our choice of #selected-trees trees.
+    All #tuning-word(tuning-solver.len()) Logistic Regression diagnostic fits converge within #max-iterations iterations without convergence warnings, suggesting that the limit of #input-count(iteration-limit) iterations is sufficient. To check whether Random Forest benefits from more trees, we increase the number of trees to #final-trees using #tuning-word(seeds.len()) random seeds across #tuning-word(folds.len()) chronological folds. Increasing from #selected-trees to #final-trees trees improves mean average precision by only #tuning-ap(mean-ap(final-trees) - mean-ap(selected-trees)) across seeds. Changes in predicted probabilities also remain below the predefined tolerances (@fig:draft-rf-stability), so we retain #selected-trees trees.
   ]
 }
 
@@ -785,7 +786,7 @@ We use grid search for Logistic Regression and Decision Tree and a two-stage sea
 
 The selected models are fitted on the full training dataset and evaluated on both validation and test sets without further tuning. As shown in @tab:draft-validation-test-metrics, all three trained models outperform both baselines across all reported metrics on the validation set. Random Forest achieves the highest average precision, ROC-AUC, and F1-score on both datasets. Its average precision of #performance-decimals(forest-ap("validation"), 4) on validation and #performance-decimals(forest-ap("test"), 4) on test represents improvements of #performance-decimals(forest-ap-gain("validation"), 1)% and #performance-decimals(forest-ap-gain("test"), 1)%, respectively, over the historical outflow baseline.
 
-From validation to test, average precision increases for Decision Tree and Random Forest, while Logistic Regression performs slightly worse and falls below the historical outflow baseline. Although ROC-AUC improves for all three models, their precision, recall, and F1-score decrease at the fixed classification thresholds. This indicates that improved ranking performance does not necessarily translate into better classification performance at a particular threshold.
+Average precision increases from validation to test for Decision Tree and Random Forest, while Logistic Regression performs slightly worse and falls below the historical outflow baseline. All three models achieve higher ROC-AUC on the test set, but their precision, recall, and F1-score decrease despite better ranking performance.
 
 #figure(
   {
@@ -846,6 +847,107 @@ From validation to test, average precision increases for Decision Tree and Rando
 On the test set, Decision Tree achieves the highest precision, while the historical outflow baseline achieves the highest recall. Despite its stronger overall performance, Random Forest identifies only #performance-decimals(100 * performance-score("random_forest", "test", "Recall"), 1)% of actual large-outflow events. All three trained models miss more than half of these events, highlighting the difficulty of predicting unusually large investor withdrawals.
 
 = Evidence of Meaningfulness
+
+== Model Complexity and Generalization
+
+#let complexity-cv = model-fit-diagnostics.filter(row => row.evaluation == "chronological_cv")
+#let complexity-fold-count = complexity-cv.map(row => row.fold).dedup().len()
+#let selected-depth = complexity-cv.filter(
+  row => row.complexity_parameter == "max_depth" and row.is_selected == "True",
+).map(row => int(float(row.complexity_value))).dedup().first()
+
+We examine overfitting and underfitting by comparing training and held-out average precision across the #tuning-word(complexity-fold-count) chronological folds. For Logistic Regression, we vary the regularization parameter $C$, while for Decision Tree and Random Forest, we vary maximum depth. All other hyperparameters remain fixed.
+
+Logistic Regression shows little difference between training and held-out performance, even with weaker regularization (#ref(<fig:draft-complexity-generalization>)a). However, its lower average precision compared with the tree-based models suggests that a linear model may be too simple for this problem. Both Decision Tree and Random Forest perform worse at smaller depths (#ref(<fig:draft-complexity-generalization>)b and #ref(<fig:draft-complexity-generalization>)c). Increasing depth beyond #selected-depth improves training performance but slightly reduces mean held-out average precision, suggesting overfitting. Although Random Forest has the largest gap between training and held-out average precision, it still performs best on held-out data.
+
+#figure(
+  {
+    let series = (
+      ("train_ap", [Training AP], report-palette.blue, "solid", "o", "●"),
+      ("held_out_ap", [CV AP], report-palette.red, "dashed", "square", "■"),
+    )
+    let panels = (
+      ("logistic_regression", [(a) Logistic Regression], [Regularization parameter $C$], true),
+      ("decision_tree", [(b) Decision Tree], [Maximum depth], false),
+      ("random_forest", [(c) Random Forest], [Maximum depth], false),
+    ).map(((model, title, x-label, log-scale)) => {
+      let rows = complexity-cv.filter(row => row.model == model)
+      let values = rows.map(row => float(row.complexity_value)).dedup().sorted()
+      let points = values.map(value => {
+        let matching = rows.filter(row => float(row.complexity_value) == value)
+        let means = series.map(item => {
+          let scores = matching.map(row => float(row.at(item.first())))
+          scores.sum() / scores.len()
+        })
+        (x: value, means: means, selected: matching.any(row => row.is_selected == "True"))
+      })
+      (title: title, x-label: x-label, log-scale: log-scale, values: values, points: points)
+    })
+
+    let ap = panels.map(panel => panel.points.map(point => point.means).flatten()).flatten()
+    let tick-step = .05
+    let y-min = calc.floor(calc.min(..ap) / tick-step) * tick-step
+    let y-max = calc.ceil(calc.max(..ap) / tick-step) * tick-step
+
+    let complexity-panel(panel) = {
+      set text(size: 7pt)
+      let (first, last) = (panel.values.first(), panel.values.last())
+      let padding = (last - first) * .08
+      let x-range = if panel.log-scale { (first / 1.4, last * 1.4) } else { (first - padding, last + padding) }
+      let selected-points = panel.points.filter(point => point.selected)
+        .map(point => (point.x, point.means.last()))
+      align(center)[
+        #text(size: 8pt, weight: "bold", panel.title)
+        #v(2pt)
+        #cetz.canvas(length: 8mm, {
+          plot.plot(
+            size: (4.9, 3.35),
+            axis-style: "scientific-auto",
+            x-label: panel.x-label, y-label: [Mean AP],
+            x-mode: if panel.log-scale { "log" } else { "lin" },
+            x-min: x-range.first(), x-max: x-range.last(),
+            x-tick-step: none, x-ticks: panel.values.map(value => (value, [#value])),
+            y-min: y-min, y-max: y-max, y-tick-step: tick-step, y-grid: true,
+            legend: none,
+            {
+              for (index, (_, _, color, dash, mark, _)) in series.enumerate() {
+                let coords = panel.points.map(point => (point.x, point.means.at(index)))
+                plot.add(coords, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
+                  mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color))
+              }
+              plot.add(selected-points, style: (stroke: none), mark: "diamond", mark-size: .25,
+                mark-style: (fill: report-palette.gold, stroke: .45pt + white))
+            },
+          )
+        })
+      ]
+    }
+
+    grid(
+      columns: (1fr, 1fr, 1fr),
+      column-gutter: 4pt,
+      align: top,
+      ..panels.map(complexity-panel),
+    )
+    v(3pt)
+    align(center, grid(
+      columns: (auto, auto),
+      column-gutter: 14pt,
+      ..series.map(((_, label, color, _, _, symbol)) =>
+        text(size: 7pt)[#text(fill: color, symbol) #label]),
+    ))
+  },
+  caption: [
+    *Model complexity and generalization.* Mean training and held-out average
+    precision across #tuning-word(complexity-fold-count) chronological cross-validation folds. Increasing tree
+    depth beyond the selected configurations widens the generalization gap
+    without improving mean held-out average precision, while Logistic Regression
+    maintains a small gap across both tested regularization strengths. Gold
+    diamonds indicate the selected configurations.
+  ],
+  scope: "parent",
+  placement: auto,
+) <fig:draft-complexity-generalization>
 
 == Feature Importance
 
@@ -1020,8 +1122,6 @@ period encompassing different market environments.
 - Assistance with code optimization, minor bug fixes, and improvements, code refactoring
 - Help with project advice, such as methodology and model selection.
 
-// TODO: Update this disclosure to accurately reflect all AI assistance used for the final report and project, including ChatGPT.
-
 = References
 
 #bibliography("refs.bib", style: "ieee")
@@ -1032,97 +1132,6 @@ period encompassing different market environments.
 
 #context counter(figure.where(kind: "draft-figure")).update(counter(figure.where(kind: image)).get().first())
 #set figure(kind: "draft-figure", supplement: [*Figure*], numbering: number => strong(str(number)))
-
-#figure(
-  {
-    let data = csv("/results/analysis/model_fit_diagnostics.csv")
-    let header = data.first()
-    let col(name) = header.position(field => field == name)
-    let cv = data.slice(1).filter(row => row.at(col("evaluation")) == "chronological_cv")
-    let series = (
-      ("train_ap", [Training AP], report-palette.blue, "solid", "o", "●"),
-      ("held_out_ap", [CV AP], report-palette.red, "dashed", "square", "■"),
-    )
-    let panels = (
-      ("logistic_regression", [(a) Logistic Regression], [Regularization parameter $C$], true),
-      ("decision_tree", [(b) Decision Tree], [Maximum depth], false),
-      ("random_forest", [(c) Random Forest], [Maximum depth], false),
-    ).map(((model, title, x-label, log-scale)) => {
-      let rows = cv.filter(row => row.at(col("model")) == model)
-      let values = rows.map(row => float(row.at(col("complexity_value")))).dedup().sorted()
-      let points = values.map(value => {
-        let matching = rows.filter(row => float(row.at(col("complexity_value"))) == value)
-        let means = series.map(item => {
-          let scores = matching.map(row => float(row.at(col(item.first()))))
-          scores.sum() / scores.len()
-        })
-        (x: value, means: means, selected: matching.any(row => row.at(col("is_selected")) == "True"))
-      })
-      (title: title, x-label: x-label, log-scale: log-scale, values: values, points: points)
-    })
-
-    let ap = panels.map(panel => panel.points.map(point => point.means).flatten()).flatten()
-    let tick-step = .05
-    let y-min = calc.floor(calc.min(..ap) / tick-step) * tick-step
-    let y-max = calc.ceil(calc.max(..ap) / tick-step) * tick-step
-
-    let complexity-panel(panel) = {
-      set text(size: 7pt)
-      let (first, last) = (panel.values.first(), panel.values.last())
-      let padding = (last - first) * .08
-      let x-range = if panel.log-scale { (first / 1.4, last * 1.4) } else { (first - padding, last + padding) }
-      let selected-points = panel.points.filter(point => point.selected)
-        .map(point => (point.x, point.means.last()))
-      align(center)[
-        #text(size: 8pt, weight: "bold", panel.title)
-        #v(2pt)
-        #cetz.canvas(length: 8mm, {
-          plot.plot(
-            size: (4.9, 3.35),
-            axis-style: "scientific-auto",
-            x-label: panel.x-label, y-label: [Mean AP],
-            x-mode: if panel.log-scale { "log" } else { "lin" },
-            x-min: x-range.first(), x-max: x-range.last(),
-            x-tick-step: none, x-ticks: panel.values.map(value => (value, [#value])),
-            y-min: y-min, y-max: y-max, y-tick-step: tick-step, y-grid: true,
-            legend: none,
-            {
-              for (index, (_, _, color, dash, mark, _)) in series.enumerate() {
-                let coords = panel.points.map(point => (point.x, point.means.at(index)))
-                plot.add(coords, style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
-                  mark: mark, mark-size: .14, mark-style: (stroke: none, fill: color))
-              }
-              plot.add(selected-points, style: (stroke: none), mark: "diamond", mark-size: .25,
-                mark-style: (fill: report-palette.gold, stroke: .45pt + white))
-            },
-          )
-        })
-      ]
-    }
-
-    grid(
-      columns: (1fr, 1fr, 1fr),
-      column-gutter: 4pt,
-      align: top,
-      ..panels.map(complexity-panel),
-    )
-    v(3pt)
-    align(center, grid(
-      columns: (auto, auto),
-      column-gutter: 14pt,
-      ..series.map(((_, label, color, _, _, symbol)) =>
-        text(size: 7pt)[#text(fill: color, symbol) #label]),
-    ))
-  },
-  caption: [
-    *Model complexity and generalization.* Mean training and held-out average
-    precision across four chronological cross-validation folds. Increasing tree
-    depth beyond the selected configurations widens the generalization gap
-    without improving mean held-out average precision, while Logistic Regression
-    maintains a small gap across both tested regularization strengths. Gold
-    diamonds indicate the selected configurations.
-  ],
-) <fig:draft-complexity-generalization>
 
 #{
   let data = csv("/results/analysis/bias_variance_summary.csv")
