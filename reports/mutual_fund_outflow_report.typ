@@ -1311,21 +1311,9 @@ These records illustrate different classification outcomes but are not necessari
 
 = Conclusions
 
-This project demonstrates the potential of machine learning
-to predict unusually large mutual fund outflows using
-publicly available SEC filings. All three trained models
-outperformed the historical outflow baseline on the
-validation set, with Random Forest achieving the strongest
-predictive performance. Our analysis suggests that
-incorporating redemption activity and historical outflow
-characteristics can help identify risks that are not
-apparent from current net outflow rates alone. However,
-predicting sudden changes in investor behavior remains
-challenging. Future work could incorporate fund performance
-and broader market conditions as additional predictors
-and evaluate model performance over a longer historical
-period encompassing different market environments.
+Our main goal was to determine whether fund characteristics and historical investor flows can help predict unusually large outflows in the following quarter. We constructed a dataset from publicly available SEC filings and evaluated three classification models for predicting large mutual fund outflows in the following quarter. Random Forest achieved the highest average precision on both the validation and test sets, followed by Decision Tree and Logistic Regression. Although Logistic Regression showed little evidence of overfitting, it achieved lower average precision than the historical outflow baseline on the test set. Random Forest also had substantially lower prediction variance than Decision Tree. Recent redemption activity and historical outflow rates were among the most important predictors. However, all three models struggled to predict large outflows when previous quarters showed limited signs of outflow risk.
 
+Our study is limited by the short historical period, the available fund characteristics, and the retrospective selection of filing versions and fund classifications. Future work could incorporate fund returns and broader market conditions as additional predictors, use a longer historical period, and reconstruct the dataset using only filing versions and fund classifications available at each prediction date.
 
 = AI Disclosure
 
