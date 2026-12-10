@@ -284,24 +284,86 @@ outflows across funds of different sizes.
 
 = Evidence of Success
 
-== Evaluation Design
+== Experimental Design
 
-We split observations chronologically into training, validation,
-and test periods. The training set contains 53,060 observations,
-the validation set contains 7,767 observations, and the test
-set contains 7,658 observations. Training data defines
-preprocessing parameters and the large-outflow threshold.
-Hyperparameter selection and model-score cutoffs are determined
-using chronological cross-validation within the training data.
+#{
+  // Regenerate split counts and retained ranges with:
+  // python notebooks/03_feature_engineering.py --export-split-summary
+  let labels = (Train: [Training], Validation: [Validation], Test: [Test])
+  let splits = input-splits.map(row => (
+    name: labels.at(row.split),
+    first: row.filing_start,
+    last: row.filing_end,
+    observations: int(row.observations),
+    positives: int(row.positive_count),
+  ))
+  let prevalence(split) = int(calc.round(split.positives / split.observations * 1000))
+  let format-prevalence(tenths, unit: true) = {
+    let whole = calc.floor(tenths / 10)
+    [#whole.#(tenths - whole * 10)#(if unit { "%" })]
+  }
+  let prevalences = splits.map(prevalence)
+  let total = (
+    name: [Total],
+    first: splits.map(split => split.first).sorted().first(),
+    last: splits.map(split => split.last).sorted().last(),
+    observations: input-observations,
+    positives: splits.map(split => split.positives).sum(),
+  )
+  let format-range(first, last) = {
+    let parse-date(value) = {
+      let (year, month, day) = value.split("-").map(int)
+      datetime(year: year, month: month, day: day)
+    }
+    let start = parse-date(first)
+    let end = parse-date(last)
+    let start-format = if start.year() == end.year() { "[month repr:short]" }
+      else { "[month repr:short] [year]" }
+    box[#(start.display(start-format)) – #(end.display("[month repr:short] [year]"))]
+  }
+  let format-row(split, tenths) = (
+    split.name, format-range(split.first, split.last),
+    [#input-count(split.observations)], format-prevalence(tenths, unit: false),
+  )
+  let folds = csv("/results/tuning/logistic_regression_cv.csv", row-type: dictionary).map(
+    row => row.fold,
+  ).dedup().sorted()
+  let cardinal(count) = ("one", "two", "three", "four").at(count - 1, default: str(count))
+  let quarter-name(fold) = {
+    let (year, quarter) = fold.split("Q")
+    let ordinal = ("first", "second", "third", "fourth").at(int(quarter) - 1)
+    [#ordinal quarter of #year]
+  }
 
-We report average precision (AP), ROC-AUC, precision, recall,
-and F1-score. Large-outflow cases account for 10.0%, 11.1%,
-and 10.1% of the training, validation, and test sets,
-respectively. Given this class imbalance, we use average
-precision as our primary evaluation metric because it summarizes
-the precision-recall tradeoff across classification thresholds.
-Precision, recall, and F1-score provide additional insight
-into performance at the selected classification thresholds.
+  [
+    We split the dataset chronologically using filing dates rather than report dates, since filing dates indicate when financial information becomes available. The training period covers 2023–2024, validation covers January–June 2025, and testing covers July–December 2025. To prevent future outcomes from entering earlier datasets, we require subsequent filings to be available before the end of the respective training and validation periods. The resulting datasets contain #input-count(splits.at(0).observations), #input-count(splits.at(1).observations), and #input-count(splits.at(2).observations) observations, respectively, with positive class prevalence ranging from #format-prevalence(calc.min(..prevalences)) to #format-prevalence(calc.max(..prevalences)) (@tab:dataset-splits).
+
+    #figure(
+      {
+        set par(justify: false)
+        table(
+          columns: (auto, 1fr, auto, auto),
+          align: (left, left, right, right),
+          inset: (x: 7pt, y: 3pt),
+          stroke: none,
+          table.hline(),
+          table.header([*Dataset*], [*Filing date range*], [*Count*], [*Positive (%)*]),
+          table.hline(stroke: .5pt),
+          ..splits.zip(prevalences).map(((split, tenths)) => format-row(split, tenths)).flatten(),
+          ..format-row(total, prevalence(total)).map(strong),
+          table.hline(),
+        )
+      },
+      kind: table,
+      numbering: "I",
+      caption: [Chronological dataset splits and positive class prevalence.],
+    ) <tab:dataset-splits>
+
+    For hyperparameter tuning, we use #cardinal(folds.len()) chronological cross-validation folds within the training dataset, with held-out reporting quarters from the #quarter-name(folds.first()) through the #quarter-name(folds.last()). Each fold uses an expanding training window containing observations from earlier reporting quarters. Both the current and subsequent filings of training observations must precede the earliest filing date in the held-out quarter. The outflow threshold defining the positive class is recalculated using only the training portion of each fold.
+
+    Hyperparameter tuning and classification threshold selection use only the training dataset. The validation dataset is used to evaluate the selected models and conduct additional model diagnostics, while the test dataset is reserved for final evaluation. Since the same fund may appear in multiple periods, our evaluation measures performance on future observations rather than entirely unseen funds.
+  ]
+}
 
 == Hyperparameter Tuning
 
@@ -1344,60 +1406,6 @@ period encompassing different market environments.
 #pagebreak(weak: true)
 
 = Tables — Draft
-
-#{
-  // Regenerate with: python notebooks/03_feature_engineering.py --export-split-summary
-  let data = csv("dataset_splits.csv")
-  let header = data.first()
-  let col(name) = header.position(field => field == name)
-  let labels = (Train: [Training], Validation: [Validation], Test: [Test])
-  let splits = data.slice(1).map(row => (
-    name: labels.at(row.at(col("split"))),
-    first: row.at(col("filing_start")),
-    last: row.at(col("filing_end")),
-    observations: int(row.at(col("observations"))),
-    positives: int(row.at(col("positive_count"))),
-  ))
-  let total = (
-    name: [Total],
-    first: splits.map(split => split.first).sorted().first(),
-    last: splits.map(split => split.last).sorted().last(),
-    observations: splits.map(split => split.observations).sum(),
-    positives: splits.map(split => split.positives).sum(),
-  )
-  let format-count(count) = {
-    let digits = str(count)
-    range(digits.len()).map(index => {
-      if index > 0 and calc.rem(digits.len() - index, 3) == 0 { "," }
-      digits.at(index)
-    }).join()
-  }
-  let format-row(split) = {
-    let tenths = int(calc.round(split.positives / split.observations * 1000))
-    let whole = calc.floor(tenths / 10)
-    (split.name, [#(split.first) to #(split.last)], [#format-count(split.observations)],
-      [#whole.#(tenths - whole * 10)%])
-  }
-  [
-    #figure(
-      table(
-        columns: (auto, auto, auto, auto),
-        align: (left, left, right, right),
-        inset: (x: 7pt, y: 3pt),
-        stroke: none,
-        table.hline(),
-        table.header([*Dataset*], [*Filing date range*], [*Observations*], [*Positive class prevalence*]),
-        table.hline(stroke: .5pt),
-        ..splits.map(format-row).flatten(),
-        ..format-row(total).map(strong),
-        table.hline(),
-      ),
-      kind: table,
-      numbering: "I",
-      caption: [*Chronological dataset splits and positive class prevalence.*],
-    ) <tab:draft-dataset-splits>
-  ]
-}
 
 #figure(
   {
