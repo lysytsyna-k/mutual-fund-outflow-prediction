@@ -1039,60 +1039,109 @@ Logistic Regression shows little difference between training and held-out perfor
 
 == Feature Importance
 
-We use permutation feature importance to examine the
-predictors contributing to Random Forest's performance.
-Importance is measured as the mean decrease in average
-precision across ten random permutations of each feature
-on the validation set.
+#let importance-data = ("logistic_regression", "decision_tree", "random_forest").map(model => (
+  model, csv("/results/feature_importance/" + model + "_feature_importance.csv", row-type: dictionary),
+)).to-dict()
+#let importance-score(model, feature) = performance-decimals(
+  float(importance-data.at(model).find(row => row.feature == feature).importance_mean), 4,
+)
 
-// Load and select the ten most important features.
-#let rf-fi = csv("/results/feature_importance/random_forest_feature_importance.csv")
-#let rf-fi = rf-fi.slice(1).sorted(key: r => float(r.at(1))).rev().slice(0, 10)
+We use permutation feature importance to examine the predictors contributing to each model's performance. Importance is measured as the mean decrease in average precision across ten random permutations of each feature on the validation set.
+
+Logistic Regression relies more on monetary flow amounts, with net outflow producing the largest decrease in average precision (#importance-score("logistic_regression", "net_outflow")). Decision Tree and Random Forest rely more on normalized flow rates (@fig:draft-permutation-importance). For Random Forest, current redemption and outflow rates have nearly equal importance scores of #importance-score("random_forest", "current_redemption_rate") and #importance-score("random_forest", "current_outflow_rate"), respectively. Prior outflow rate is also among the five most important predictors for both tree-based models. Net assets rank third for Decision Tree, while asset growth rate ranks third for Random Forest. Correlations between predictors may affect their individual importance scores.
 
 #figure(
-  cetz.canvas({
-    import cetz.draw: *
+  {
+    let methods = (
+      ("logistic_regression", [(a) Logistic Regression], model-colors.logistic-regression),
+      ("decision_tree", [(b) Decision Tree], model-colors.decision-tree),
+      ("random_forest", [(c) Random Forest], model-colors.random-forest),
+    )
+    let feature-labels = (
+      net_outflow: [Net outflow],
+      quarterly_sales: [Quarterly sales],
+      quarterly_redemptions: [Quarterly redemptions],
+      quarterly_reinvestments: [Quarterly#linebreak()reinvestments],
+      outflow_rate_volatility_3q: [3-quarter outflow#linebreak()rate volatility],
+      current_outflow_rate: [Current outflow rate],
+      current_redemption_rate: [Current#linebreak()redemption rate],
+      NET_ASSETS: [Net assets],
+      prior_outflow_rate: [Prior outflow rate],
+      mean_outflow_rate_3q: [3-quarter mean#linebreak()outflow rate],
+      asset_growth_rate: [Asset growth rate],
+    )
+    let panels = methods.map(((model, title, color)) => {
+      let features = importance-data.at(model).map(row => {
+        let name = row.feature
+        (
+          label: feature-labels.at(name, default: [#(name.replace("_", " "))]),
+          mean: float(row.importance_mean),
+          sd: float(row.importance_std),
+        )
+      }).sorted(key: feature => -feature.mean).slice(0, 5)
+      (title: title, color: color, features: features)
+    })
+    let features = panels.map(panel => panel.features).flatten()
+    let tick-step = .02
+    let first-tick = calc.floor(calc.min(0, ..features.map(feature => feature.mean - feature.sd)) / tick-step)
+    let last-tick = calc.ceil(calc.max(..features.map(feature => feature.mean + feature.sd)) / tick-step)
+    let x-min = first-tick * tick-step
+    let x-max = last-tick * tick-step
+    let chart-width = 3.8
+    let x(value) = chart-width * (value - x-min) / (x-max - x-min)
 
-    let scale = 60
-    let bar-color = rgb("#6488b8")
+    let importance-panel(panel) = align(center)[
+      #text(size: 8pt, weight: "bold", panel.title)
+      #v(2pt)
+      #cetz.canvas(length: 8mm, {
+        import cetz.draw: *
+        let chart-top = panel.features.len() * .67
+        for tick in range(first-tick, last-tick + 1) {
+          let value = tick * tick-step
+          let position = x(value)
+          line((position, 0), (position, chart-top), stroke: .45pt + report-palette.light-gray)
+          line((position, 0), (position, -.10), stroke: .55pt + black)
+          content((position, -.18), text(size: 7pt, str(calc.round(value, digits: 2))), anchor: "north")
+        }
+        for (index, feature) in panel.features.enumerate() {
+          let y = chart-top - (index + .5) * .67
+          let low = x(feature.mean - feature.sd)
+          let high = x(feature.mean + feature.sd)
+          content((-.18, y), box(width: 67pt, align(right, {
+            set par(justify: false)
+            text(size: 7pt, feature.label)
+          })), anchor: "east")
+          rect((x(0), y - .20), (x(feature.mean), y + .20), fill: panel.color, stroke: none)
+          line((low, y), (high, y), stroke: .7pt + black)
+          for end in (low, high) {
+            line((end, y - .09), (end, y + .09), stroke: .7pt + black)
+          }
+        }
+        line((x(0), chart-top), (x(0), 0), stroke: .6pt + black)
+        line((0, 0), (chart-width, 0), stroke: .6pt + black)
+      })
+    ]
 
-    // Gridlines and tick labels.
-    for tick in (0, 0.02, 0.04, 0.06) {
-      let x = tick * scale
-      line((x, 0), (x, 5), stroke: 0.3pt + luma(210))
-      content((x, -0.15), text(size: 7pt, str(tick)), anchor: "north")
-    }
+    grid(
+      columns: (1fr, 1fr, 1fr),
+      column-gutter: 4pt,
+      align: top,
+      ..panels.map(importance-panel),
+    )
+    v(2pt)
+    align(center, text(size: 8pt, [Mean decrease in AP]))
+  },
+  caption: [
+    *Permutation feature importance.* Five most important predictors
+    for each model based on the mean decrease in validation average precision.
+    Recent outflow and redemption behavior are important across all three
+    models. Error bars represent one standard deviation across permutation repetitions.
+  ],
+  scope: "parent",
+  placement: auto,
+) <fig:draft-permutation-importance>
 
-    // Horizontal bars.
-    for (i, r) in rf-fi.enumerate() {
-      let y = 4.75 - i * 0.5
-      let label = r.at(0).replace("_", " ")
-      let value = float(r.at(1))
-
-      rect((0, y - 0.16), (value * scale, y + 0.16),
-        fill: bar-color, stroke: none)
-
-      content((-0.1, y), text(size: 7pt, label), anchor: "east")
-    }
-
-    // Axes and axis title.
-    line((0, 5), (0, 0), (4, 0), stroke: 0.6pt)
-    content((2, -0.65), text(size: 8pt, [Mean Decrease in AP]))
-  }),
-  caption: [Ten most important Random Forest predictors
-    based on permutation feature importance.],
-) <fig-importance>
-
-As shown in @fig-importance, current redemption rate and
-current outflow rate are the two most important predictors,
-with permutation of either feature reducing average
-precision by approximately 0.062. Decision Tree identifies
-the same two leading predictors, suggesting that recent
-investor behavior is particularly informative when
-predicting future outflows. Asset growth, prior outflow
-rates, and fund size also contribute to predictive
-performance. However, correlations between predictors
-may influence their individual importance scores.
+#place.flush()
 
 == Error Analysis
 
@@ -1220,98 +1269,6 @@ period encompassing different market environments.
 
 #context counter(figure.where(kind: "draft-figure")).update(counter(figure.where(kind: image)).get().first())
 #set figure(kind: "draft-figure", supplement: [*Figure*], numbering: number => strong(str(number)))
-
-#figure(
-  {
-    let methods = (
-      ("logistic_regression", [(a) Logistic Regression], model-colors.logistic-regression),
-      ("decision_tree", [(b) Decision Tree], model-colors.decision-tree),
-      ("random_forest", [(c) Random Forest], model-colors.random-forest),
-    )
-    let feature-labels = (
-      net_outflow: [Net outflow],
-      quarterly_sales: [Quarterly sales],
-      quarterly_redemptions: [Quarterly redemptions],
-      quarterly_reinvestments: [Quarterly#linebreak()reinvestments],
-      outflow_rate_volatility_3q: [3-quarter outflow#linebreak()rate volatility],
-      current_outflow_rate: [Current outflow rate],
-      current_redemption_rate: [Current#linebreak()redemption rate],
-      NET_ASSETS: [Net assets],
-      prior_outflow_rate: [Prior outflow rate],
-      mean_outflow_rate_3q: [3-quarter mean#linebreak()outflow rate],
-      asset_growth_rate: [Asset growth rate],
-    )
-    let panels = methods.map(((model, title, color)) => {
-      let data = csv("/results/feature_importance/" + model + "_feature_importance.csv")
-      let header = data.first()
-      let col(name) = header.position(field => field == name)
-      let features = data.slice(1).map(row => {
-        let name = row.at(col("feature"))
-        (
-          label: feature-labels.at(name, default: [#(name.replace("_", " "))]),
-          mean: float(row.at(col("importance_mean"))),
-          sd: float(row.at(col("importance_std"))),
-        )
-      }).sorted(key: feature => -feature.mean).slice(0, 5)
-      (title: title, color: color, features: features)
-    })
-    let features = panels.map(panel => panel.features).flatten()
-    let tick-step = .02
-    let first-tick = calc.floor(calc.min(0, ..features.map(feature => feature.mean - feature.sd)) / tick-step)
-    let last-tick = calc.ceil(calc.max(..features.map(feature => feature.mean + feature.sd)) / tick-step)
-    let x-min = first-tick * tick-step
-    let x-max = last-tick * tick-step
-    let chart-width = 3.8
-    let x(value) = chart-width * (value - x-min) / (x-max - x-min)
-
-    let importance-panel(panel) = align(center)[
-      #text(size: 8pt, weight: "bold", panel.title)
-      #v(2pt)
-      #cetz.canvas(length: 8mm, {
-        import cetz.draw: *
-        let chart-top = panel.features.len() * .67
-        for tick in range(first-tick, last-tick + 1) {
-          let value = tick * tick-step
-          let position = x(value)
-          line((position, 0), (position, chart-top), stroke: .45pt + report-palette.light-gray)
-          line((position, 0), (position, -.10), stroke: .55pt + black)
-          content((position, -.18), text(size: 7pt, str(calc.round(value, digits: 2))), anchor: "north")
-        }
-        for (index, feature) in panel.features.enumerate() {
-          let y = chart-top - (index + .5) * .67
-          let low = x(feature.mean - feature.sd)
-          let high = x(feature.mean + feature.sd)
-          content((-.18, y), box(width: 67pt, align(right, {
-            set par(justify: false)
-            text(size: 7pt, feature.label)
-          })), anchor: "east")
-          rect((x(0), y - .20), (x(feature.mean), y + .20), fill: panel.color, stroke: none)
-          line((low, y), (high, y), stroke: .7pt + black)
-          for end in (low, high) {
-            line((end, y - .09), (end, y + .09), stroke: .7pt + black)
-          }
-        }
-        line((x(0), chart-top), (x(0), 0), stroke: .6pt + black)
-        line((0, 0), (chart-width, 0), stroke: .6pt + black)
-      })
-    ]
-
-    grid(
-      columns: (1fr, 1fr, 1fr),
-      column-gutter: 4pt,
-      align: top,
-      ..panels.map(importance-panel),
-    )
-    v(2pt)
-    align(center, text(size: 8pt, [Mean decrease in AP]))
-  },
-  caption: [
-    *Permutation feature importance.* Five most important predictors
-    for each model based on the mean decrease in validation average precision.
-    Recent outflow and redemption behavior are important across all three
-    models. Error bars represent one standard deviation across permutation repetitions.
-  ],
-) <fig:draft-permutation-importance>
 
 #figure(
   {
