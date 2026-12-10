@@ -1241,48 +1241,73 @@ We compare the proportion of missing values for each feature between false posit
 
 == Individual Record Analysis
 
-To illustrate the error analysis findings, we examine
-three actual large-outflow events: observation A, correctly
-identified only by Random Forest; observation B, correctly
-identified only by the historical baseline; and observation
-C, missed by both models. Within each group, we select the
-observation closest to the group's median feature values
-using standardized Euclidean distance.
+#let illustrative-rate(value) = {
+  let parts = str(calc.round(100 * float(value), digits: 2)).split(".")
+  let fraction = parts.at(1, default: "")
+  parts.first() + "." + fraction + "0" * (2 - fraction.len()) + "%"
+}
+
+We select four actual large-outflow events from the validation set with different classification outcomes: an event detected by all three models (A), detected only by Random Forest (B), missed by Random Forest but detected by another model (C), and missed by all three models (D). For each group, we select the first observation with complete values for the features presented in @tab:draft-illustrative-validation-records, after sorting by fund identifier and report date.
 
 #figure(
-  table(
-    columns: (1fr, auto, auto, auto),
-    align: (left, center, center, center),
-    inset: 3pt,
-    stroke: none,
-    table.hline(),
-    table.header([*Feature*], [*A*], [*B*], [*C*]),
-    table.hline(),
-    [Current outflow], [1.73%], [8.25%], [-1.77%],
-    [Current redemption], [8.26%], [15.23%], [5.31%],
-    [Prior outflow], [7.74%], [0.05%], [2.24%],
-    [Outflow volatility], [11.70%], [5.25%], [3.21%],
-    table.hline(),
-    [*Actual next-quarter outflow*], [8.58%], [8.62%], [7.71%],
-    table.hline(),
-    [Baseline prediction], [No], [Yes], [No],
-    [RF prediction], [Yes], [No], [No],
-    table.hline(),
-  ),
-  caption: [Comparison of three selected large-outflow
-    events from the validation set.],
-) <tab-individual-records>
+  {
+    let data = csv("/results/error_analysis/representative_validation_records.csv")
+    set par(justify: false)
+    set text(hyphenate: false)
+    let header = data.first()
+    let col(name) = header.position(field => field == name)
+    let records = data.slice(1).sorted(key: row => row.at(col("case_id")))
+    let fields = (
+      ("SERIES_ID", [Fund series identifier]),
+      ("REPORT_DATE", [Report date]),
+      ("current_outflow_rate", [Current outflow rate]),
+      ("current_redemption_rate", [Current redemption rate]),
+      ("prior_outflow_rate", [Prior outflow rate]),
+      ("next_net_outflow_rate", [Actual next-quarter outflow rate]),
+      ("logistic_regression_predicted_label", [Logistic Regression prediction]),
+      ("decision_tree_predicted_label", [Decision Tree prediction]),
+      ("random_forest_predicted_label", [Random Forest prediction]),
+    )
+    let display(field, row) = {
+      let value = row.at(col(field))
+      if field.ends-with("_rate") {
+        illustrative-rate(value)
+      } else if field.ends-with("_predicted_label") {
+        if value == row.at(col("actual_label")) { sym.checkmark } else { sym.times }
+      } else {
+        value
+      }
+    }
 
-As shown in @tab-individual-records, Random Forest
-correctly identifies observation A despite its relatively
-low current outflow rate. Its substantial prior outflows
-and historical outflow volatility illustrate the potential
-value of incorporating historical features. However,
-observation B demonstrates that Random Forest does not
-always improve upon the historical baseline. Neither
-model anticipates the large outflow in observation C,
-which exhibits relatively limited indications of outflow
-risk.
+    table(
+      columns: (auto, auto, auto, auto, auto),
+      align: (left, center, center, center, center),
+      inset: (x: 3pt, y: 2.5pt),
+      stroke: none,
+      table.hline(),
+      table.header([], ..records.map(row => strong[Case #row.at(col("case_id"))])),
+      table.hline(stroke: .5pt),
+      ..fields.map(((field, label)) => {
+        let cells = (label, ..records.map(row => display(field, row)))
+        if field == "next_net_outflow_rate" { cells.map(strong) } else { cells }
+      }).flatten(),
+      table.hline(),
+    )
+  },
+  kind: table,
+  numbering: "I",
+  caption: [
+    *Illustrative validation records with elevated next-quarter outflow.*
+    All four records have actual next-quarter outflow rates above the elevated outflow
+    threshold of #illustrative-rate(training-threshold).
+    Checkmarks indicate that the model correctly predicted elevated outflow (true positive),
+    while crosses indicate that the model failed to predict elevated outflow (false negative).
+  ],
+) <tab:draft-illustrative-validation-records>
+
+Observation A has high current outflow and redemption rates, and all three models correctly predict elevated outflow risk. Random Forest also identifies observation B despite a negative prior outflow rate. However, it misses observation C, which Logistic Regression correctly classifies. Observation D has a negative current outflow rate and a relatively low redemption rate, yet experiences a large outflow in the following quarter. None of the models identifies this event.
+
+These records illustrate different classification outcomes but are not necessarily representative of their respective groups.
 
 = Conclusions
 
@@ -1314,70 +1339,3 @@ period encompassing different market environments.
 = References
 
 #bibliography("refs.bib", style: "ieee")
-
-#set page(columns: 1)
-
-= Tables — Draft
-
-#let illustrative-rate(value) = {
-  let parts = str(calc.round(100 * float(value), digits: 2)).split(".")
-  let fraction = parts.at(1, default: "")
-  parts.first() + "." + fraction + "0" * (2 - fraction.len()) + "%"
-}
-
-#figure(
-  {
-    let data = csv("/results/error_analysis/representative_validation_records.csv")
-    let header = data.first()
-    let col(name) = header.position(field => field == name)
-    let records = data.slice(1).sorted(key: row => row.at(col("case_id")))
-    let fields = (
-      ("SERIES_ID", [Fund series identifier]),
-      ("REPORT_DATE", [Report date]),
-      ("current_outflow_rate", [Current outflow rate]),
-      ("current_redemption_rate", [Current redemption rate]),
-      ("prior_outflow_rate", [Prior outflow rate]),
-      ("next_net_outflow_rate", [Actual next-quarter outflow rate]),
-      ("logistic_regression_predicted_label", [Logistic Regression prediction]),
-      ("decision_tree_predicted_label", [Decision Tree prediction]),
-      ("random_forest_predicted_label", [Random Forest prediction]),
-    )
-    let display(field, row) = {
-      let value = row.at(col(field))
-      if field.ends-with("_rate") {
-        illustrative-rate(value)
-      } else if field.ends-with("_predicted_label") {
-        if value == row.at(col("actual_label")) { sym.checkmark } else { sym.times }
-      } else {
-        value
-      }
-    }
-
-    table(
-      columns: (auto, auto, auto, auto, auto),
-      align: (left, center, center, center, center),
-      inset: (x: 7pt, y: 2.5pt),
-      stroke: none,
-      table.hline(),
-      table.header([], ..records.map(row => strong[Case #row.at(col("case_id"))])),
-      table.hline(stroke: .5pt),
-      ..fields.map(((field, label)) => {
-        let cells = (label, ..records.map(row => display(field, row)))
-        if field == "next_net_outflow_rate" { cells.map(strong) } else { cells }
-      }).flatten(),
-      table.hline(),
-    )
-  },
-  kind: table,
-  numbering: "I",
-  caption: [
-    #let splits = csv("dataset_splits.csv")
-    #let threshold-col = splits.first().position(field => field == "training_outflow_threshold")
-    #let training = splits.slice(1).find(row => row.first() == "Train")
-    *Illustrative validation records with elevated next-quarter outflow.*
-    All four records have actual next-quarter outflow rates above the elevated outflow
-    threshold of #illustrative-rate(training.at(threshold-col)).
-    Checkmarks indicate that the model correctly predicted elevated outflow (true positive),
-    while crosses indicate that the model failed to predict elevated outflow (false negative).
-  ],
-) <tab:draft-illustrative-validation-records>
