@@ -148,7 +148,7 @@ def main() -> None:
     expected_ids = test_ids.reset_index(drop=True)
     records_by_model = predictions.groupby("model", sort=False)[ID_COLUMNS]
     if set(records_by_model.groups) != set(models) or any(
-        not records.reset_index(drop=True).equals(expected_ids) for _, records in records_by_models):
+        not records.reset_index(drop=True).equals(expected_ids) for _, records in records_by_model):
         raise ValueError("All methods must be evaluated on the same ordered test records.")
 
     metrics = pd.concat([validation_metrics, test_metrics], ignore_index=True)
