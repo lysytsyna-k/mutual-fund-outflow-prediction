@@ -1169,10 +1169,6 @@ Monetary flow amounts rank highest for Logistic Regression, with net outflow pro
 
 We compare the types of errors made by the three models and examine whether incorrectly classified observations share common characteristics. @fig:draft-test-confusion-matrices compares the classification errors on the test set. Logistic Regression produces the fewest false positives (#input-count(int(error-test.find(row => row.model == "logistic_regression").fp))) but misses #error-positives-missed("logistic_regression")% of actual large-outflow events. Random Forest reduces this proportion to #error-positives-missed("random_forest")%, although it produces more false positives (#input-count(int(error-test.find(row => row.model == "random_forest").fp))). Decision Tree falls between the two models in both types of errors.
 
-On the validation set, all three models misclassify #input-count(validation-shared-errors.len()) of the same observations, including #input-count(validation-shared-misses) actual large-outflow events. These account for #performance-decimals(100 * validation-shared-misses / validation-positive-count, 1)% of all positive cases in the validation set. Across the three models, false positives tend to have higher current and prior outflow rates than true negatives. For example, the median current outflow rate for Random Forest's false positives is #performance-decimals(100 * float(forest-current-outflow.FP), 2)%, compared with #(performance-decimals(100 * float(forest-current-outflow.TN), 2).replace("-", "−"))% (a net inflow) for true negatives. False negatives generally have lower historical outflow rates than correctly identified positive cases. Large outflows without substantial preceding withdrawals appear harder to predict.
-
-We compare the proportion of missing values for each feature between false positives and true negatives, and between false negatives and true positives. The largest absolute difference across all three models is only #performance-decimals(100 * error-missing-difference, 1) percentage points. We find no clear pattern linking feature missingness to classification errors.
-
 #figure(
   cetz.canvas(length: 1pt, {
     import cetz.draw: *
@@ -1233,6 +1229,10 @@ We compare the proportion of missing values for each feature between false posit
   caption: [*Test set confusion matrices.* Percentages are normalized by actual class. P = positive; N = negative.],
   gap: 3pt,
 ) <fig:draft-test-confusion-matrices>
+
+On the validation set, all three models misclassify #input-count(validation-shared-errors.len()) of the same observations, including #input-count(validation-shared-misses) actual large-outflow events. These account for #performance-decimals(100 * validation-shared-misses / validation-positive-count, 1)% of all positive cases in the validation set. Across the three models, false positives tend to have higher current and prior outflow rates than true negatives. For example, the median current outflow rate for Random Forest's false positives is #performance-decimals(100 * float(forest-current-outflow.FP), 2)%, compared with #(performance-decimals(100 * float(forest-current-outflow.TN), 2).replace("-", "−"))% (a net inflow) for true negatives. False negatives generally have lower historical outflow rates than correctly identified positive cases. Large outflows without substantial preceding withdrawals appear harder to predict.
+
+We compare the proportion of missing values for each feature between false positives and true negatives, and between false negatives and true positives. The largest absolute difference across all three models is only #performance-decimals(100 * error-missing-difference, 1) percentage points. We find no clear pattern linking feature missingness to classification errors.
 
 == Individual Record Analysis
 
@@ -1298,7 +1298,7 @@ We select four actual large-outflow events from the validation set with differen
     Checkmarks indicate correctly predicted large outflows (true positives).
     Crosses indicate missed large outflows (false negatives).
   ],
-  placement: top,
+  placement: none,
 ) <tab:draft-illustrative-validation-records>
 
 Observation A has high current outflow and redemption rates, and all three models correctly predict a large outflow. Random Forest also identifies observation B despite net inflows in the prior reporting period. However, it misses observation C, which Logistic Regression correctly classifies. Observation D has net inflows in the current reporting period and the lowest current redemption rate of the four observations, yet experiences a large outflow in the following quarter. None of the models identifies this event.
