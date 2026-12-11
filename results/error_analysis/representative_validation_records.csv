@@ -1,0 +1,5 @@
+case_id,group_description,SERIES_ID,REPORT_DATE,current_outflow_rate,current_redemption_rate,prior_outflow_rate,next_net_outflow_rate,actual_label,logistic_regression_predicted_label,decision_tree_predicted_label,random_forest_predicted_label
+A,All three models detect elevated outflow,S000000617,2025-01-31,0.18195371326669177,0.5025115763892097,0.026951676295917267,0.14447257790550727,1,1,1,1
+B,Only Random Forest detects elevated outflow,S000001084,2024-12-31,0.12386222189422236,0.1365043850047197,-0.07210636268394108,0.09283745871962946,1,0,0,1
+C,Random Forest misses elevated outflow while another model detects it,S000001578,2025-01-31,0.051903662171908914,0.11772246323261208,0.028792835505833236,0.07180999634573124,1,1,0,0
+D,All three models miss elevated outflow,S000000068,2024-12-31,-0.05593503273311068,0.029274879130130115,0.03432850901481182,0.0720960588109934,1,0,0,0

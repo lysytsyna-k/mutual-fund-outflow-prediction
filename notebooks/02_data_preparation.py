@@ -27,8 +27,8 @@ def _():
     return (mo,)
 
 
-@app.cell
-def _():
+@app.function
+def open_nport_source():
     from pathlib import Path
 
     import duckdb
@@ -48,11 +48,19 @@ def _():
             CREATE TEMP VIEW {_table} AS
             SELECT * FROM read_parquet(getvariable('{_variable}'), hive_partitioning = false)
         """)
-    return Path, source_connection
+    return source_connection
 
 
 @app.cell
-def _(mo, source_connection):
+def _(open_nport_source):
+    from pathlib import Path
+
+    source_connection = open_nport_source()
+    return Path, source_connection
+
+
+@app.function
+def join_nport_filings(source_connection):
     source_connection.execute("""
         CREATE OR REPLACE TEMP TABLE joined_filings AS
         SELECT
@@ -78,6 +86,11 @@ def _(mo, source_connection):
         FROM FUND_REPORTED_INFO AS fund
         LEFT JOIN SUBMISSION AS submission USING (ACCESSION_NUMBER);
     """)
+
+
+@app.cell
+def _(join_nport_filings, mo, source_connection):
+    join_nport_filings(source_connection)
     joined_connection = source_connection
     joined_preview = joined_connection.sql("""
         SELECT *
@@ -90,15 +103,21 @@ def _(mo, source_connection):
     return (joined_connection,)
 
 
-@app.cell
-def _(joined_connection, mo):
+@app.function
+def create_filing_keys(joined_connection):
     joined_connection.execute("""
         CREATE OR REPLACE TEMP VIEW filing_keys AS
         SELECT *, try_cast(REPORT_DATE AS DATE) AS exact_date,
             coalesce(ends_with(SUB_TYPE, '/A'), false) AS is_amended  -- /A is an amendment
         FROM joined_filings
         WHERE SERIES_ID IS NOT NULL AND reporting_year IS NOT NULL;
+    """)
 
+
+@app.cell
+def _(create_filing_keys, joined_connection, mo):
+    create_filing_keys(joined_connection)
+    joined_connection.execute("""
         CREATE OR REPLACE TEMP VIEW repeated_quarters AS
         SELECT SERIES_ID, reporting_year, reporting_quarter,
             count(*) AS filing_rows,
@@ -371,8 +390,8 @@ def _(mo):
     return
 
 
-@app.cell
-def _(date_connection):
+@app.function
+def select_finalized_filings(date_connection):
     date_connection.execute("""
         -- Rank valid filing dates newest first within each series and report date
         CREATE OR REPLACE TEMP VIEW ranked_historical_filings AS
@@ -425,6 +444,11 @@ def _(date_connection):
             ORDER BY filing.ACCESSION_NUMBER ASC NULLS LAST
         ) = 1;
     """)
+
+
+@app.cell
+def _(date_connection, select_finalized_filings):
+    select_finalized_filings(date_connection)
     historical_connection = date_connection
     return (historical_connection,)
 
@@ -605,12 +629,17 @@ def _(mo):
     return
 
 
-@app.cell
-def _(historical_connection, mo):
-    from pathlib import Path as NcenPath
+@app.function
+def load_ncen_filings(historical_connection):
+    from pathlib import Path
 
-    ncen_path = (NcenPath(__file__).resolve().parents[1] / "data" / "processed" / "ncen_fund_classification.parquet")
+    ncen_path = Path(__file__).resolve().parents[1] / "data" / "processed" / "ncen_fund_classification.parquet"
     historical_connection.read_parquet(ncen_path.as_posix()).create_view("ncen_fund_filings", replace=True)
+
+
+@app.cell
+def _(historical_connection, load_ncen_filings, mo):
+    load_ncen_filings(historical_connection)
     source_quarters = historical_connection.sql("""
         SELECT SOURCE_YEAR AS "Source year", SOURCE_QUARTER AS "Source quarter",
             count(*) AS "N-CEN fund rows"
@@ -623,8 +652,8 @@ def _(historical_connection, mo):
     return (ncen_connection,)
 
 
-@app.cell
-def _(mo, ncen_connection):
+@app.function
+def classify_nport_filings(ncen_connection):
     ncen_connection.execute("""
         CREATE OR REPLACE TEMP VIEW ncen_filing_types AS
         SELECT upper(trim(f.SERIES_ID)) AS SERIES_ID, f.ACCESSION_NUMBER,
@@ -672,6 +701,11 @@ def _(mo, ncen_connection):
         LEFT JOIN ncen_series_classification AS ncen
             ON upper(trim(nport.SERIES_ID)) = ncen.SERIES_ID;
     """)
+
+
+@app.cell
+def _(classify_nport_filings, mo, ncen_connection):
+    classify_nport_filings(ncen_connection)
     classification_connection = ncen_connection
     mo.md("""
     ### Classification rules
@@ -771,14 +805,19 @@ def _(mo):
     return
 
 
-@app.cell
-def _(classification_connection, mo):
+@app.function
+def select_candidate_filings(classification_connection):
     classification_connection.execute("""
         CREATE OR REPLACE TEMP VIEW candidate_mutual_fund_filings AS
         SELECT * EXCLUDE (ncen_matched, fund_classification, ncen_classification_conflict)
         FROM classified_fund_filings
         WHERE fund_classification = 'Potential traditional mutual fund'
     """)
+
+
+@app.cell
+def _(classification_connection, mo, select_candidate_filings):
+    select_candidate_filings(classification_connection)
     candidate_summary = classification_connection.sql("""
         SELECT count(DISTINCT SERIES_ID) AS "Candidate series",
             count(*) AS "Candidate historical records",
@@ -839,5 +878,96 @@ def _(Path, candidate_connection, mo):
     return
 
 
+@app.function
+def export_dataset_summary():
+    """Summarize the existing inputs and saved modeling data for the report."""
+    import csv
+    from importlib import import_module
+    from pathlib import Path
+
+    from src.models.preprocessing import DATASET_PATH, PREDICTOR_COLUMNS
+
+    features = import_module("notebooks.03_feature_engineering")
+    output = Path(__file__).resolve().parents[1] / "reports" / "dataset_summary.csv"
+    with open_nport_source() as connection:
+        fund_partitions, submission_partitions = (
+            {Path(path).parent.relative_to(Path(path).parents[2])
+             for (path,) in connection.sql(f"SELECT unnest(getvariable('{variable}'))").fetchall()}
+            for variable in ("fund_files", "submission_files")
+        )
+        raw_count = connection.table("FUND_REPORTED_INFO").count("*").fetchall()[0][0]
+        submission_count = connection.table("SUBMISSION").count("*").fetchall()[0][0]
+        if raw_count != submission_count or fund_partitions != submission_partitions:
+            raise ValueError("The N-PORT tables have different row counts or partition coverage.")
+
+        join_nport_filings(connection)
+        create_filing_keys(connection)
+        select_finalized_filings(connection)
+        load_ncen_filings(connection)
+        classify_nport_filings(connection)
+        select_candidate_filings(connection)
+
+        ncen_records = connection.table("ncen_fund_filings").count("*").fetchall()[0][0]
+        ncen_series = connection.table("ncen_series_classification").count("*").fetchall()[0][0]
+        finalized = connection.table("finalized_fund_filings").count("*").fetchall()[0][0]
+        eligible_records, eligible_series = connection.table("candidate_mutual_fund_filings").aggregate(
+            "count(*), count(DISTINCT SERIES_ID)"
+        ).fetchall()[0]
+
+        quarterly_outflows = features.build_quarterly_outflows(connection)
+        next_outcomes = features.build_next_quarter_outcomes(connection, quarterly_outflows)
+        eligible_outcomes = features.filter_eligible_outcomes(next_outcomes)
+        outcome_count = eligible_outcomes.count("*").fetchall()[0][0]
+        split_candidates = features.build_split_candidates(connection, eligible_outcomes)
+        splits = features.summarize_split_candidates(split_candidates).set_index("Split")
+        retained_by_split = splits["Final retained observations"].to_dict()
+        excluded_by_split = splits["Excluded by cutoff"]
+        if outcome_count != sum(retained_by_split.values()) + excluded_by_split.sum():
+            raise ValueError("Eligible outcomes do not reconcile with the split-boundary counts.")
+
+        saved_dataset = connection.read_parquet(DATASET_PATH.as_posix())
+        saved_counts = dict(saved_dataset.aggregate("split, count(*)", group_expr="split").fetchall())
+        with output.with_name("dataset_splits.csv").open(encoding="utf-8", newline="") as stream:
+            report_counts = {row["split"]: int(row["observations"]) for row in csv.DictReader(stream)}
+        if retained_by_split != saved_counts or retained_by_split != report_counts:
+            raise ValueError("Reconstructed split counts differ from the saved Parquet or split CSV.")
+
+        predictors = ", ".join(f'"{column}"' for column in PREDICTOR_COLUMNS)
+        any_missing = " OR ".join(f'"{column}" IS NULL' for column in PREDICTOR_COLUMNS)
+        per_feature_missing = ", ".join(f'count(*) - count("{column}")' for column in PREDICTOR_COLUMNS)
+        dataset = saved_dataset.project(f"SERIES_ID, {predictors}")
+        observations, final_series, missing_rows, *missing_counts = dataset.aggregate(
+            f"count(*), count(DISTINCT SERIES_ID), count(*) FILTER (WHERE {any_missing}), "
+            f"{per_feature_missing}"
+        ).fetchall()[0]
+
+    summary = {
+        "raw_record_count": raw_count,
+        "partition_count": len(fund_partitions),
+        "ncen_record_count": ncen_records,
+        "ncen_series_count": ncen_series,
+        "finalized_record_count": finalized,
+        "eligible_record_count": eligible_records,
+        "eligible_series_count": eligible_series,
+        "eligible_outcome_count": outcome_count,
+        "training_boundary_excluded": excluded_by_split.at["Train"],
+        "validation_boundary_excluded": excluded_by_split.at["Validation"],
+        "feature_count": len(PREDICTOR_COLUMNS),
+        "missing_observation_percentage": f"{100 * missing_rows / observations:.2f}",
+        "maximum_feature_missingness": f"{100 * max(missing_counts) / observations:.2f}",
+        "final_series_count": final_series,
+    }
+    with output.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(("statistic", "value"))
+        writer.writerows(summary.items())
+    return output
+
+
 if __name__ == "__main__":
-    app.run()
+    import sys
+
+    if sys.argv[1:] == ["--export-dataset-summary"]:
+        print(f"Wrote {export_dataset_summary()}")
+    else:
+        app.run()

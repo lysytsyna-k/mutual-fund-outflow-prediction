@@ -1,0 +1,15 @@
+statistic,value
+raw_record_count,156083
+partition_count,12
+ncen_record_count,13889
+ncen_series_count,11890
+finalized_record_count,146070
+eligible_record_count,93306
+eligible_series_count,7977
+eligible_outcome_count,84075
+training_boundary_excluded,7847
+validation_boundary_excluded,7743
+feature_count,21
+missing_observation_percentage,34.11
+maximum_feature_missingness,34.08
+final_series_count,7968
