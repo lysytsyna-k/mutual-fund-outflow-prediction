@@ -9,12 +9,13 @@ This CS6220 Data Mining project predicts which U.S. mutual funds will have large
 
 ## Setup
 
-Install Python 3.14 and run the commands from the repository root.
+Install Python 3.14, make sure it is available on PATH, and run the commands from the repository root.
 
 **Windows (PowerShell)**
 
 ```powershell
-py -3.14 -m venv .venv
+python --version
+python -m venv .venv
 $env:Path = "$PWD\.venv\Scripts;$env:Path"
 python -m pip install -r requirements.txt
 ```

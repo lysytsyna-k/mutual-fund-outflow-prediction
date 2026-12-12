@@ -31,7 +31,6 @@ def download_table_files() -> list[Path]:
                         repo_type="dataset",
                         filename=filename,
                         local_dir=str(RAW_DIR),
-                        local_dir_use_symlinks=False,
                     )
                 except Exception:
                     continue
