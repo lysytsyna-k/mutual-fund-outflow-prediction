@@ -888,7 +888,7 @@ def export_dataset_summary():
     from src.models.preprocessing import DATASET_PATH, PREDICTOR_COLUMNS
 
     features = import_module("notebooks.03_feature_engineering")
-    output = Path(__file__).resolve().parents[1] / "reports" / "dataset_summary.csv"
+    output = Path(__file__).resolve().parents[1] / "results" / "data_summary" / "dataset_summary.csv"
     with open_nport_source() as connection:
         fund_partitions, submission_partitions = (
             {Path(path).parent.relative_to(Path(path).parents[2])
@@ -957,6 +957,7 @@ def export_dataset_summary():
         "maximum_feature_missingness": f"{100 * max(missing_counts) / observations:.2f}",
         "final_series_count": final_series,
     }
+    output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(("statistic", "value"))
