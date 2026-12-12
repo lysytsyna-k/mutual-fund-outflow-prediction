@@ -14,6 +14,7 @@ __pycache__/
 data/raw/
 /data/processed/*
 !/data/processed/modeling_dataset.parquet
+!/data/processed/ncen_fund_classification.parquet
 
 # Hugging Face cache
 .cache/
