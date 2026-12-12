@@ -17,8 +17,8 @@
   logistic-regression: report-palette.blue,
   decision-tree: report-palette.red,
   random-forest: report-palette.teal,
-  historical-outflow: report-palette.slate-gray,
-  dummy: report-palette.light-gray,
+  historical-outflow: report-palette.purple,
+  dummy: black.lighten(30%),
 )
 #let performance-metrics = csv("/results/analysis/final_evaluation_metrics.csv", row-type: dictionary)
 #let performance-score(model, split, field) = float(performance-metrics.find(
@@ -218,37 +218,685 @@
 )
 
 // Kateryna's slides — intentionally left empty.
-#slides.layouts.base(title: [Project Overview])[
-  // Content
-]
-
-#slides.layouts.base(title: [Input Data and Feature Engineering])[
-  // Content
-]
-
 #slides.layouts.base(title: [Problem Definition])[
-  // Content
+  #let training-split = csv("dataset_splits.csv", row-type: dictionary).find(row => row.split == "Train")
+  #let threshold = pct(float(training-split.training_outflow_threshold), digits: 2)
+  #set text(size: 15pt)
+  #set list(spacing: 8pt)
+  #set par(leading: 0.45em, spacing: 5pt)
+  #set block(spacing: 5pt)
+  #move(dy: -6pt, grid(
+    columns: (1fr, 1.15fr),
+    column-gutter: 24pt,
+    align: left + top,
+    [
+      *Motivation*
+      #v(4pt)
+      - Large investor outflows create liquidity pressure.
+      - Early detection could support fund risk management.
+
+      #v(31pt)
+      *Objective*
+      #v(4pt)
+      - Predict unusually large net outflows one quarter ahead.
+      - Formulate the problem as binary classification.
+    ],
+    [
+      *Net outflow rate*
+      #text(size: 19pt)[$ r_(i,t) = (R_(i,t) - S_(i,t) - I_(i,t)) / A_(i,t-1) $]
+      #text(size: 13pt)[
+        $R$, $S$, and $I$ are total redemptions, sales, and reinvestments.
+        Prior-period net assets $A_(i,t-1)$ normalize rates across fund sizes.
+      ]
+
+      #v(18pt)
+      *Binary target*
+      #text(size: 19pt)[$ y_(i,t+1) = cases(1 & "if" r_(i,t+1) >= tau, 0 & "if" r_(i,t+1) < tau) $]
+      #text(size: 13pt)[
+        *Class 1* is elevated outflow. *Class 0* is non-elevated outflow.
+        #linebreak()
+        $tau$ = #threshold (90th percentile of training outflow rates).
+      ]
+    ],
+  ))
+
+  #block(above: 14pt, below: 9pt, line(length: 100%, stroke: 0.5pt + report-palette.light-gray))
+  #text(size: 13pt)[*Prediction timeline*]
+  #v(5pt)
+  #grid(
+    columns: (1fr, auto, 1fr, auto, 1fr),
+    column-gutter: 10pt,
+    align: center + top,
+    [*Fund history* #linebreak() #text(size: 13pt)[Information available at filing date]],
+    [#sym.arrow.r],
+    [*Prediction date* #linebreak() #text(size: 13pt)[Predict elevated outflow risk]],
+    [#sym.arrow.r],
+    [*Next-quarter outflow* #linebreak() #text(size: 13pt)[Outcome observed in quarter $t+1$]],
+  )
 ]
 
-#slides.layouts.base(title: [Experimental Design and Preprocessing])[
-  // Content
+#slides.layouts.base(title: [Data and Feature Engineering])[
+  #let stats = csv("dataset_summary.csv").slice(1).to-dict()
+  #let splits = csv("dataset_splits.csv", row-type: dictionary)
+  #let first-year = calc.min(..splits.map(row => int(row.filing_start.slice(0, 4))))
+  #let last-year = calc.max(..splits.map(row => int(row.filing_end.slice(0, 4))))
+  #let raw = input-count(stats.raw_record_count)
+  #let eligible = input-count(stats.eligible_record_count)
+  #let labeled = input-count(stats.eligible_outcome_count)
+  #let observations = input-count(splits.map(row => int(row.observations)).sum())
+  #let predictors = input-count(stats.feature_count)
+  #let funds = input-count(stats.final_series_count)
+  #set text(size: 17pt)
+
+  *Data sources* — SEC N-PORT (#first-year–#last-year) and N-CEN fund classifications
+
+  #v(18pt)
+  #grid(
+    columns: (1fr, 1fr),
+    column-gutter: 27pt,
+    align: left + top,
+    [
+      #set text(fill: black)
+      *Dataset construction*
+
+      #v(6pt)
+      #text(size: 15pt)[
+        #table(
+          columns: (1fr, auto),
+          align: (left, right),
+          inset: (x: 4pt, y: 7pt),
+          stroke: none,
+          table.hline(stroke: 0.6pt + black),
+          [Stage], [Observations],
+          table.hline(stroke: 0.4pt + black),
+          [Raw N-PORT records], raw,
+          [Deduplication and fund filtering], eligible,
+          [Valid next-quarter outcomes], labeled,
+          [Split-boundary exclusions], [*#observations*],
+          table.hline(stroke: 0.6pt + black),
+        )
+      ]
+
+      #v(6pt)
+      Final dataset: #funds unique funds
+    ],
+    [
+      #set list(spacing: 5pt)
+      #set par(leading: 0.5em)
+
+      *#predictors engineered features*
+
+      #v(6pt)
+      - *Fund characteristics:* size and asset growth.
+      - *Investor activity:* quarterly flows and asset-normalized rates.
+      - *Historical behavior:* lagged rates, rolling averages, volatility, trends and outflow streaks.
+
+      #v(6pt)
+      *Feature selection*
+
+      #v(6pt)
+      - Financially relevant predictors.
+      - No identifiers or future information.
+      - Missingness assessment.
+    ],
+  )
 ]
 
-#slides.layouts.base(title: [Hyperparameter Tuning and Stability])[
-  // Content
+#slides.layouts.base(title: [Experimental Design])[
+  #let splits = csv("dataset_splits.csv", row-type: dictionary)
+  #let split-row(label, period, name) = {
+    let split = splits.find(row => row.split == name)
+    let count = int(split.observations)
+    let positive = 100 * int(split.positive_count) / count
+    (label, period, input-count(count), performance-decimals(positive, 1))
+  }
+  #set text(size: 16pt, fill: black)
+
+  #set list(spacing: 8pt)
+  #set par(leading: 0.5em, spacing: 6pt)
+  #set block(spacing: 6pt)
+  #grid(
+    columns: (1fr, 1fr),
+    column-gutter: 24pt,
+    row-gutter: 44pt,
+    align: left + top,
+    [
+      *Chronological split by filing date*
+      #v(4pt)
+      #text(size: 14pt)[
+        #table(
+          columns: (auto, 112pt, auto, auto),
+          align: left,
+          inset: (x: 5pt, y: 5pt),
+          stroke: none,
+          table.hline(stroke: 0.6pt + black),
+          table.header([Dataset], [Period], [Observations], [Pos. (%)]),
+          table.hline(stroke: 0.4pt + black),
+          ..split-row([Training], [2023–2024], "Train"),
+          ..split-row([Validation], [Jan–Jun 2025], "Validation"),
+          ..split-row([Test], [Jul–Dec 2025], "Test"),
+          table.hline(stroke: 0.6pt + black),
+        )
+      ]
+    ],
+    [
+      *Training strategy*
+      #v(4pt)
+      - Four expanding-window cross-validation folds
+      - Outcomes available before split boundaries
+      - Hyperparameter tuning on training data only
+      - Classification thresholds selected by maximizing out-of-fold F1
+    ],
+    [
+      *Preprocessing*
+      #v(4pt)
+      - Median imputation
+      - Standardization
+      - One-hot encoding of reporting quarter
+      - Fitted on training data only
+    ],
+    [
+      *Evaluation metrics*
+      #v(4pt)
+      - Primary: Average Precision (class imbalance)
+      - Secondary: ROC-AUC, Precision, Recall, F1
+    ],
+  )
 ]
 
-#slides.layouts.base(title: [Final Model Performance])[
-  // Content
+#slides.layouts.base(title: [Model Development])[
+  #let searches = (
+    ("logistic_regression", [Logistic Regression], [Grid search], ("regularization", "c", "clip_ratios", "class_weight")),
+    ("decision_tree", [Decision Tree], [Grid search], ("max_depth", "min_samples_leaf", "class_weight")),
+    ("random_forest", [Random Forest], [Two-stage search], ("n_estimators", "max_depth", "min_samples_leaf", "max_features", "class_weight")),
+  )
+  #let tuning = searches.map(((model, label, method, fields)) => {
+    let rows = csv("/results/tuning/" + model + "_cv.csv", row-type: dictionary)
+    let configuration(row) = fields.map(field => row.at(field))
+    let ranked = rows.map(configuration).dedup().map(config => {
+      let scores = rows.filter(row => configuration(row) == config).map(row => float(row.average_precision))
+      (config: config, ap: scores.sum() / scores.len())
+    }).sorted(key: row => row.ap).rev()
+    (model: model, label: label, method: method, fields: fields, rows: rows, ranked: ranked)
+  })
+  #let forest = tuning.last()
+  #let labels = (
+    regularization: [Penalty],
+    c: [Regularization parameter #emph[C]],
+    class_weight: [Class weights],
+    clip_ratios: [Ratio clipping],
+    n_estimators: [Trees],
+    max_depth: [Maximum depth],
+    min_samples_leaf: [Minimum leaf size],
+    max_features: [Feature sampling],
+  )
+  #let numeric-fields = ("c", "n_estimators", "max_depth", "min_samples_leaf")
+  #let display-value(field, value) = {
+    if field == "c" { str(float(value)) }
+    else if field == "clip_ratios" { if value == "True" { "On" } else { "Off" } }
+    else if field == "max_depth" and value == "None" { "Unlimited" }
+    else if field == "max_features" and value == "sqrt" { "√p" }
+    else if field == "class_weight" and value == "balanced" { "Balanced" }
+    else { value }
+  }
+  #let levels(configs, index, field) = {
+    let values = configs.map(config => config.at(index)).dedup()
+    if field in numeric-fields {
+      values.filter(value => value != "None").sorted(key: float) + values.filter(value => value == "None")
+    } else {
+      values.sorted()
+    }
+  }
+  #let tree-counts = forest.rows.map(row => int(row.n_estimators)).dedup().sorted()
+  #let promoted = tree-counts.slice(1)
+  #let stage-one = forest.ranked.filter(row => int(row.config.first()) == tree-counts.first()).map(row => row.config)
+  #let promoted-configs = forest.ranked.filter(row => int(row.config.first()) > tree-counts.first())
+  #let promoted-count = promoted-configs.map(row => row.config.slice(1)).dedup().len()
+  #let configurations = tuning.map(search => search.ranked.len()).sum()
+  #let fits = tuning.map(search => search.rows.len()).sum()
+  #let folds = tuning.first().rows.map(row => row.fold).dedup().len()
+  #let fold-label = ("zero", "one", "two", "three", "four").at(folds, default: str(folds))
+  #let best-ap = calc.max(..tuning.map(search => search.ranked.first().ap))
+  #set text(size: 13pt, fill: black)
+  #set par(leading: 0.5em)
+  #set list(spacing: 5pt)
+
+  #v(8pt)
+  #v(0.3fr)
+  #table(
+    columns: (1.45fr, 2.65fr, 0.95fr, 0.95fr, 0.85fr),
+    align: (left + top, left + top, left + top, right + top, right + top),
+    inset: (x: 3pt, y: 2pt),
+    stroke: none,
+    table.hline(stroke: 0.6pt + black),
+    table.header([Model / Search], [Search space], [Selected], [Best CV AP], [Threshold]),
+    table.hline(stroke: 0.4pt + black),
+    ..tuning.map(search => {
+      let configs = search.ranked.map(row => row.config)
+      let selected = configs.first()
+      let score = search.ranked.first().ap
+      let displayed-score = performance-decimals(score, 4)
+      let threshold = performance-decimals(performance-score(search.model, "validation", "threshold"), 4)
+      let candidates = if search.model == "random_forest" { stage-one } else { configs }
+      let span = search.fields.len()
+      (
+        ..search.fields.enumerate().map(((index, field)) => {
+          let values = if field == "n_estimators" { tree-counts.map(str) } else {
+            levels(candidates, index, field).map(value => display-value(field, value))
+          }
+          let search-space = [#labels.at(field): #values.join(", ")]
+          let chosen = display-value(field, selected.at(index))
+          let row-inset = (x: 3pt, top: if index == 0 { 5pt } else { 2pt },
+            bottom: if index == span - 1 { 5pt } else { 2pt })
+          let cells = (table.cell(inset: row-inset, search-space), table.cell(inset: row-inset, strong(chosen)))
+          if index == 0 {
+            (
+              table.cell(rowspan: span, inset: row-inset)[
+                #set par(leading: 0.45em)
+                *#search.label* \
+                #text(size: 12pt)[#search.method \ (#configs.len() configurations)]
+              ],
+              ..cells,
+              table.cell(rowspan: span, inset: row-inset, if score == best-ap { strong(displayed-score) } else { displayed-score }),
+              table.cell(rowspan: span, inset: row-inset, threshold),
+            )
+          } else { cells }
+        }).flatten(),
+        table.hline(stroke: 0.4pt + black),
+      )
+    }).flatten(),
+  )
+
+  #v(12pt)
+  #grid(
+    columns: (1.15fr, 1fr),
+    column-gutter: 20pt,
+    align: left + top,
+    [
+      *Tuning strategy*
+      #v(4pt)
+      - Two-stage RF search: #stage-one.len() configurations at #tree-counts.first() trees, then the top #promoted-count at #promoted.first() and #promoted.last() trees.
+      - #configurations configurations and #fits model fits across all models.
+      - Selected the highest mean AP across #fold-label chronological folds.
+    ],
+    [
+      *Classification threshold selection*
+      #v(4pt)
+      - Maximized pooled out-of-fold F1 on training data only.
+      - Replaced the default threshold of 0.5.
+    ],
+  )
+  #v(0.7fr)
 ]
 
 #slides.layouts.base(title: [Overfitting and Convergence])[
-  // Content
+  #import "@preview/cetz-plot:0.1.4": plot
+  #let diagnostics = csv("/results/analysis/model_fit_diagnostics.csv", row-type: dictionary)
+  #let complexity = diagnostics.filter(row => row.evaluation == "chronological_cv")
+  #let series = (
+    ("train_ap", [Training AP], report-palette.blue, "solid", "o", "●"),
+    ("held_out_ap", [Held-out AP], report-palette.red, "dashed", "square", "■"),
+  )
+  #let panels = (
+    ("logistic_regression", [Logistic Regression], [Regularization parameter #emph[C]], true),
+    ("decision_tree", [Decision Tree], [Maximum tree depth], false),
+    ("random_forest", [Random Forest], [Maximum tree depth], false),
+  ).map(((model, label, axis-label, log-scale)) => {
+    let rows = complexity.filter(row => row.model == model)
+    let values = rows.map(row => float(row.complexity_value)).dedup().sorted()
+    let points = values.map(value => {
+      let matching = rows.filter(row => float(row.complexity_value) == value)
+      let means = series.map(item => {
+        let scores = matching.map(row => float(row.at(item.first())))
+        scores.sum() / scores.len()
+      })
+      (x: value, means: means, selected: matching.any(row => row.is_selected == "True"))
+    })
+    (label: label, axis-label: axis-label, log-scale: log-scale, values: values, points: points)
+  })
+  #let ap = panels.map(panel => panel.points.map(point => point.means).flatten()).flatten()
+  #let ap-step = 0.05
+  #let ap-min = calc.floor(calc.min(..ap) / ap-step) * ap-step
+  #let ap-max = calc.ceil(calc.max(..ap) / ap-step) * ap-step
+  #let complexity-panel(panel, show-y-label: false) = {
+    let (first, last) = (panel.values.first(), panel.values.last())
+    let padding = (last - first) * 0.08
+    let (x-min, x-max) = if panel.log-scale { (first / 1.4, last * 1.4) } else { (first - padding, last + padding) }
+    let selected = panel.points.filter(point => point.selected).map(point => (point.x, point.means.last()))
+    align(center)[
+      #text(size: 12pt, weight: "bold", panel.label)
+      #v(2pt)
+      #set text(size: 11pt)
+      #cetz.canvas(length: 9mm, {
+        plot.plot(
+          size: (7.25, 4.25), axis-style: "scientific-auto",
+          x-label: panel.axis-label, y-label: if show-y-label { [Mean AP] } else { none },
+          x-mode: if panel.log-scale { "log" } else { "lin" },
+          x-min: x-min, x-max: x-max,
+          x-tick-step: none, x-ticks: panel.values.map(value => (value, [#value])),
+          y-min: ap-min, y-max: ap-max, y-tick-step: ap-step, y-grid: true,
+          legend: none,
+          {
+            for (index, (_, _, color, dash, mark, _)) in series.enumerate() {
+              plot.add(panel.points.map(point => (point.x, point.means.at(index))),
+                style: (stroke: (paint: color, thickness: 1.05pt, dash: dash)),
+                mark: mark, mark-size: 0.14, mark-style: (stroke: none, fill: color))
+            }
+            plot.add(selected, style: (stroke: none), mark: "diamond", mark-size: 0.22,
+              mark-style: (fill: report-palette.gold, stroke: 0.45pt + white))
+          },
+        )
+      })
+    ]
+  }
+  #let variance-data = csv("/results/analysis/bias_variance_summary.csv", row-type: dictionary)
+  #let forest-result = variance-data.find(row => row.model == "random_forest")
+  #let selected-trees = json(bytes(forest-result.configuration)).n_estimators
+  #let stability = csv("/results/tuning/random_forest_tree_count_stability.csv", row-type: dictionary)
+  #let max-trees = calc.max(..stability.map(row => int(row.n_estimators)))
+  #set text(size: 15pt, fill: black)
+  #set par(leading: 0.6em)
+  #set list(spacing: 8pt)
+
+  #grid(
+    columns: (1fr, 1fr, 1fr), column-gutter: 3pt, align: top,
+    ..panels.enumerate().map(((index, panel)) => complexity-panel(panel, show-y-label: index == 0)),
+  )
+  #v(4pt)
+  #align(center, grid(columns: (auto, auto), column-gutter: 14pt,
+    ..series.map(((_, label, color, _, _, symbol)) => text(size: 11pt)[#text(fill: color, symbol) #label]),
+  ))
+
+  #v(14pt)
+  #grid(
+    columns: (1fr, 1fr),
+    column-gutter: 22pt,
+    align: left + top,
+    [
+      *Overfitting findings*
+      #v(4pt)
+      - LR: Small generalization gap, but lower held-out AP.
+      - DT: The gap widened at greater depths.
+      - RF: The gap widened with depth, but held-out AP was highest.
+    ],
+    [
+      *Convergence and stability*
+      #v(4pt)
+      - LR: The solver converged without warnings.
+      - #text(fill: black)[DT: Fitting required no iterative solver.]
+      - RF: AP and predicted probabilities stabilized at #selected-trees trees, checked up to #max-trees.
+    ],
+  )
 ]
 
 #slides.layouts.base(title: [Bias–Variance Analysis])[
-  // Content
+  #let variance-data = csv("/results/analysis/bias_variance_summary.csv", row-type: dictionary)
+  #let forest-result = variance-data.find(row => row.model == "random_forest")
+  #let bootstrap-samples = input-count(forest-result.n_repetitions)
+  #let tree-result = variance-data.find(row => row.model == "decision_tree")
+  #let tree-variance = float(tree-result.prediction_variance)
+  #let variance-reduction = pct((tree-variance - float(forest-result.prediction_variance)) / tree-variance)
+  #let models = (
+    ("logistic_regression", [Logistic Regression], model-colors.logistic-regression),
+    ("decision_tree", [Decision Tree], model-colors.decision-tree),
+    ("random_forest", [Random Forest], model-colors.random-forest),
+  ).map(((model, label, color)) => (
+    label: label, color: color, result: variance-data.find(row => row.model == model),
+  ))
+  #let component-chart(field, axis-label, step, digits, value-digits) = {
+    let values = models.map(model => float(model.result.at(field)))
+    let intervals = int(calc.ceil(calc.max(..values) / step))
+    let axis-max = step * intervals
+    set text(size: 11pt)
+    cetz.canvas(length: 9mm, {
+      import cetz.draw: *
+      let width = 8.8
+      let height = 3.35
+      for tick in range(intervals + 1) {
+        let x = width * tick / intervals
+        line((x, 0), (x, height), stroke: 0.45pt + report-palette.light-gray)
+        let label = if tick == 0 { "0" } else { performance-decimals(tick * step, digits) }
+        content((x, -0.10), label, anchor: "north")
+      }
+      for (index, (model, value)) in models.zip(values).enumerate() {
+        let y = height * (1 - (index + 0.5) / models.len())
+        content((-0.15, y), model.label, anchor: "east")
+        let bar-end = width * value / axis-max
+        rect((0, y - 0.25), (bar-end, y + 0.25), fill: model.color, stroke: none)
+        content((bar-end + 0.14, y), performance-decimals(value, value-digits), anchor: "west")
+      }
+      line((0, height), (0, 0), (width, 0), stroke: 0.6pt + black)
+      content((width / 2, -0.60), text(fill: black, axis-label), anchor: "north")
+    })
+  }
+  #set text(size: 15pt, fill: black)
+  #set par(leading: 0.6em)
+  #set list(spacing: 8pt)
+
+  #v(0.28fr)
+  #bootstrap-samples fund-level bootstrap repetitions. Models retrained on resampled training funds and evaluated on the same validation set.
+
+  #v(13pt)
+  #grid(
+    columns: (1fr, 1fr),
+    column-gutter: 12pt,
+    align: center + top,
+    component-chart("prediction_variance", [Prediction variance], 0.002, 3, 5),
+    component-chart("squared_bias_proxy", [Squared bias proxy], 0.05, 2, 4),
+  )
+
+  #v(16pt)
+  - LR: Low variance but higher squared bias proxy.
+  - DT: Highest prediction variance.
+  - RF: *#variance-reduction* lower prediction variance than DT, with a similar squared bias proxy.
+  #v(0.72fr)
 ]
+
+#{
+  let methods = (
+    ("logistic_regression", [Logistic Regression], model-colors.logistic-regression),
+    ("decision_tree", [Decision Tree], model-colors.decision-tree),
+    ("random_forest", [Random Forest], model-colors.random-forest),
+    ("historical_outflow", [Historical outflow baseline], model-colors.historical-outflow),
+    ("dummy_classifier", [Dummy Classifier], model-colors.dummy),
+  )
+  let forest-leads(split, metrics) = metrics.all(metric => {
+    let forest-score = performance-score("random_forest", split, metric)
+    methods.all(method => performance-score(method.first(), split, metric) <= forest-score)
+  })
+
+  slides.layouts.base(title: [Model Performance])[
+    #let metrics = ("Average Precision", "ROC-AUC", "Precision", "Recall", "F1")
+    #let performance-table(split) = {
+      let scores = methods.map(method => metrics.map(metric => performance-score(method.first(), split, metric)))
+      let best = metrics.enumerate().map(((index, _)) => calc.max(..scores.map(row => row.at(index))))
+      table(
+        columns: (2.6fr, 0.75fr, 1fr, 0.95fr, 0.8fr, 0.7fr),
+        align: (left, right, right, right, right, right),
+        inset: (x: 4pt, y: 3pt),
+        stroke: none,
+        table.hline(stroke: 0.6pt + black),
+        table.header([Method], [AP], [ROC-AUC], [Precision], [Recall], [F1]),
+        table.hline(stroke: 0.4pt + black),
+        ..methods.zip(scores).map(((method, row)) => (
+          method.at(1),
+          ..row.enumerate().map(((index, value)) => {
+            let formatted = performance-decimals(value, 3)
+            if value == best.at(index) { strong(formatted) } else { formatted }
+          }),
+        )).flatten(),
+        table.hline(stroke: 0.6pt + black),
+      )
+    }
+    #let comparison-metrics = ("Average Precision", "F1")
+    #let comparisons = comparison-metrics.map(metric => methods.map(method => (
+      performance-score(method.first(), "validation", metric),
+      performance-score(method.first(), "test", metric),
+    )))
+    #let step = 0.1
+    #let intervals = int(calc.ceil(calc.max(..comparisons.flatten().flatten()) / step))
+    #let validation-color = report-palette.slate-gray.lighten(25%)
+    #let test-color = report-palette.blue
+    #let split-chart(scores) = {
+      set text(size: 12pt)
+      cetz.canvas(length: 9mm, {
+        import cetz.draw: *
+        let width = 8.45
+        let height = 4.0
+        for tick in range(intervals + 1) {
+          let x = width * tick / intervals
+          line((x, 0), (x, height), stroke: 0.45pt + report-palette.light-gray)
+          content((x, -0.08), performance-decimals(tick * step, 1), anchor: "north")
+        }
+        for (index, ((_, label, _), (validation, test))) in methods.zip(scores).enumerate() {
+          let y = height * (1 - (index + 0.5) / methods.len())
+          content((-0.13, y), label, anchor: "east")
+          rect((0, y + 0.03), (width * validation / (step * intervals), y + 0.27),
+            fill: validation-color, stroke: none)
+          rect((0, y - 0.27), (width * test / (step * intervals), y - 0.03),
+            fill: test-color, stroke: none)
+        }
+        line((0, height), (0, 0), (width, 0), stroke: 0.6pt + black)
+      })
+    }
+    #set text(size: 13pt, fill: black)
+    #set list(spacing: 6pt)
+    #set block(spacing: 5pt)
+
+    #move(dy: -6pt)[
+      *Test set*
+      #v(3pt)
+      #performance-table("test")
+    ]
+
+    #v(7pt)
+    #grid(
+      columns: (1fr, 1fr),
+      column-gutter: 14pt,
+      align: center + top,
+      [*AP by split* #v(3pt) #split-chart(comparisons.first())],
+      [*F1 by split* #v(3pt) #split-chart(comparisons.last())],
+    )
+    #v(4pt)
+    #align(center)[
+      #box(width: 11pt, height: 7pt, fill: validation-color) Validation
+      #h(14pt)
+      #box(width: 11pt, height: 7pt, fill: test-color) Test
+    ]
+    #v(4pt)
+    #list(
+      [Random Forest achieved *#int(calc.round(forest-ap-gain("test")))% higher test AP* than the historical baseline.],
+      ..if ("validation", "test").all(split => forest-leads(split, ("Average Precision", "ROC-AUC", "F1"))) {
+        ([Random Forest achieved the highest AP, ROC-AUC, and F1 on both validation and test sets.],)
+      } else { () },
+    )
+  ]
+
+  slides.layouts.base(title: [Precision–Recall and ROC Analysis])[
+    #import "@preview/cetz-plot:0.1.4": plot
+    #let predictions = csv("/results/predictions/final_test_predictions.csv", row-type: dictionary)
+    #let compact-curve(points) = {
+      let path = ()
+      for point in points {
+        if path.len() > 0 and path.last() == point { continue }
+        // Remove interior vertices on straight horizontal or vertical segments.
+        while path.len() >= 2 {
+          let (ax, ay) = path.at(-2)
+          let (bx, by) = path.last()
+          let (cx, cy) = point
+          let vertical = ax == bx and bx == cx and (by - ay) * (cy - by) >= 0
+          let horizontal = ay == by and by == cy and (bx - ax) * (cx - bx) >= 0
+          if not (vertical or horizontal) { break }
+          let _ = path.pop()
+        }
+        path.push(point)
+      }
+      path
+    }
+    #let curves = methods.map(((model, label, color)) => {
+      let rows = predictions.filter(row => row.model == model).map(row => (
+        score: float(row.score), positive: int(row.actual_label),
+      )).sorted(key: row => -row.score)
+      let positives = rows.map(row => row.positive).sum()
+      let negatives = rows.len() - positives
+      let tp = 0
+      let previous-recall = 0
+      let pr = ((0, 1),)
+      let roc = ((0, 0),)
+      // Equal scores share one threshold, including the constant-score dummy.
+      for (index, row) in rows.enumerate() {
+        tp += row.positive
+        let count = index + 1
+        if count == rows.len() or row.score != rows.at(count).score {
+          let recall = tp / positives
+          let precision = tp / count
+          let false-positive-rate = (count - tp) / negatives
+          pr.push((previous-recall, precision))
+          pr.push((recall, precision))
+          roc.push((false-positive-rate, recall))
+          previous-recall = recall
+        }
+      }
+      let thickness = if model == "random_forest" { 2.1pt } else { 1.65pt }
+      let dash = if model == "dummy_classifier" { "dashed" } else { "solid" }
+      (label: label, stroke: (paint: color, thickness: thickness, dash: dash),
+        pr: compact-curve(pr), roc: compact-curve(roc), prevalence: positives / rows.len())
+    })
+    #let prevalence = curves.first().prevalence
+    #let performance-chart(title, field, x-label, y-label) = align(center)[
+      *#title*
+      #v(2pt)
+      #set text(size: 13pt)
+      #cetz.canvas(length: 9mm, {
+        plot.plot(
+          size: (12, 6.65), axis-style: "scientific-auto",
+          x-label: x-label, y-label: y-label,
+          x-min: 0, x-max: 1, y-min: 0, y-max: 1,
+          x-tick-step: 0.2, y-tick-step: 0.25,
+          y-grid: true, legend: none,
+          {
+            for curve in curves.rev() {
+              plot.add(curve.at(field), style: (stroke: curve.stroke))
+            }
+          },
+        )
+      })
+    ]
+    #let legend-entry(label, stroke) = text(size: 11pt, grid(
+      columns: (auto, auto),
+      column-gutter: 4pt,
+      align: left + horizon,
+      line(length: 16pt, stroke: stroke),
+      label,
+    ))
+    #set text(size: 15pt, fill: black)
+    #set list(spacing: 8pt)
+    #set block(spacing: 5pt)
+
+    *Test-set performance*
+    #v(4pt)
+    #grid(
+      columns: (1fr, 1fr),
+      column-gutter: 14pt,
+      align: top,
+      performance-chart([Precision–Recall], "pr", [Recall], [Precision]),
+      performance-chart([ROC], "roc", [False positive rate], [True positive rate]),
+    )
+    #v(6pt)
+    #align(center, grid(
+      columns: (auto, auto, auto, auto, auto),
+      column-gutter: 9pt,
+      ..curves.map(curve => legend-entry(curve.label, curve.stroke)),
+    ))
+    #v(7pt)
+    #list(
+      ..if forest-leads("test", ("Average Precision", "ROC-AUC")) {
+        ([Random Forest achieved the highest test AP and ROC-AUC.],)
+      } else { () },
+      [With only #pct(prevalence) positives, PR shows the trade-off between detecting more outflows and raising false alarms.],
+    )
+  ]
+}
 
 #slides.layouts.base(title: [Historical Outflow Baseline])[
   #grid(columns: (1fr, 1fr), gutter: 18pt, align: horizon,
