@@ -289,28 +289,20 @@
   #move(dy: -6pt, grid(
     columns: (1fr, 1.15fr),
     column-gutter: 24pt,
+    row-gutter: 24pt,
     align: left + top,
     [
       *Motivation*
       #v(4pt)
       - Large investor outflows create liquidity pressure.
       - Early detection could support fund risk management.
-
-      #v(31pt)
+    ],
+    [
       *Objective*
       #v(4pt)
       - Predict unusually large net outflows one quarter ahead.
-      - Formulate the problem as binary classification.
     ],
     [
-      *Net outflow rate*
-      #text(size: 19pt)[$ r_(i,t) = (R_(i,t) - S_(i,t) - I_(i,t)) / A_(i,t-1) $]
-      #text(size: 13pt)[
-        $R$, $S$, and $I$ are total redemptions, sales, and reinvestments.
-        Prior-period net assets $A_(i,t-1)$ normalize rates across fund sizes.
-      ]
-
-      #v(18pt)
       *Binary target*
       #text(size: 19pt)[$ y_(i,t+1) = cases(1 & "if" r_(i,t+1) >= tau, 0 & "if" r_(i,t+1) < tau) $]
       #text(size: 13pt)[
@@ -319,21 +311,18 @@
         $tau$ = #threshold (90th percentile of training outflow rates).
       ]
     ],
+    [
+      *Net outflow rate*
+      #text(size: 19pt)[$ r_(i,t) = (R_(i,t) - S_(i,t) - I_(i,t)) / A_(i,t-1) $]
+      #text(size: 13pt)[
+        $R$, $S$, and $I$ are total redemptions, sales, and reinvestments.
+        Prior-period net assets $A_(i,t-1)$ normalize rates across fund sizes.
+      ]
+    ],
   ))
 
   #block(above: 14pt, below: 9pt, line(length: 100%, stroke: 0.5pt + report-palette.light-gray))
-  #text(size: 13pt)[*Prediction timeline*]
-  #v(5pt)
-  #grid(
-    columns: (1fr, auto, 1fr, auto, 1fr),
-    column-gutter: 10pt,
-    align: center + top,
-    [*Fund history* #linebreak() #text(size: 13pt)[Information available at filing date]],
-    [#sym.arrow.r],
-    [*Prediction date* #linebreak() #text(size: 13pt)[Predict elevated outflow risk]],
-    [#sym.arrow.r],
-    [*Next-quarter outflow* #linebreak() #text(size: 13pt)[Outcome observed in quarter $t+1$]],
-  )
+  #text(size: 22pt, weight: "bold", fill: constants.palette.red)[!] #h(4pt)We only use information available at the current filing date.
 ]
 
 #slides.layouts.base(title: [Data and Feature Engineering])[
@@ -446,7 +435,6 @@
       - Four expanding-window cross-validation folds
       - Outcomes available before split boundaries
       - Hyperparameter tuning on training data only
-      - Classification thresholds selected by maximizing out-of-fold F1
     ],
     [
       *Preprocessing*
@@ -789,21 +777,20 @@
         table.hline(stroke: 0.6pt + black),
       )
     }
-    #let comparison-metrics = ("Average Precision", "F1")
-    #let comparisons = comparison-metrics.map(metric => methods.map(method => (
-      performance-score(method.first(), "validation", metric),
-      performance-score(method.first(), "test", metric),
-    )))
+    #let ap-scores = methods.map(method => (
+      performance-score(method.first(), "validation", "Average Precision"),
+      performance-score(method.first(), "test", "Average Precision"),
+    ))
     #let step = 0.1
-    #let intervals = int(calc.ceil(calc.max(..comparisons.flatten().flatten()) / step))
+    #let intervals = int(calc.ceil(calc.max(..ap-scores.flatten()) / step))
     #let validation-color = report-palette.slate-gray.lighten(25%)
     #let test-color = report-palette.blue
     #let split-chart(scores) = {
       set text(size: 12pt)
       cetz.canvas(length: 9mm, {
         import cetz.draw: *
-        let width = 8.45
-        let height = 4.0
+        let width = 18
+        let height = 4.25
         for tick in range(intervals + 1) {
           let x = width * tick / intervals
           line((x, 0), (x, height), stroke: 0.45pt + report-palette.light-gray)
@@ -831,13 +818,11 @@
     ]
 
     #v(7pt)
-    #grid(
-      columns: (1fr, 1fr),
-      column-gutter: 14pt,
-      align: center + top,
-      [*AP by split* #v(3pt) #split-chart(comparisons.first())],
-      [*F1 by split* #v(3pt) #split-chart(comparisons.last())],
-    )
+    #align(center)[
+      *AP by split*
+      #v(3pt)
+      #split-chart(ap-scores)
+    ]
     #v(4pt)
     #align(center)[
       #box(width: 11pt, height: 7pt, fill: validation-color) Validation
@@ -950,12 +935,7 @@
       ..curves.map(curve => legend-entry(curve.label, curve.stroke)),
     ))
     #v(7pt)
-    #list(
-      ..if forest-leads("test", ("Average Precision", "ROC-AUC")) {
-        ([Random Forest achieved the highest test AP and ROC-AUC.],)
-      } else { () },
-      [With only #pct(prevalence) positives, PR shows the trade-off between detecting more outflows and raising false alarms.],
-    )
+    - With only #pct(prevalence) positives, PR shows the trade-off between detecting more outflows and raising false alarms.
   ]
 }
 
