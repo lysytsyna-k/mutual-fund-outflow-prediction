@@ -114,31 +114,31 @@
     let last-tick = calc.ceil(calc.max(..features.map(feature => feature.mean + feature.sd)) / tick-step)
     let x-min = first-tick * tick-step
     let x-max = last-tick * tick-step
-    let chart-width = 3.8
+    let chart-width = 4.2
     let x(value) = chart-width * (value - x-min) / (x-max - x-min)
 
     let importance-panel(panel) = align(center)[
-      #text(size: 12pt, weight: "bold", panel.title)
+      #text(size: 14pt, weight: "bold", panel.title)
       #v(2pt)
-      #cetz.canvas(length: 8mm, {
+      #cetz.canvas(length: 11mm, {
         import cetz.draw: *
-        let chart-top = panel.features.len() * 1.0
+        let chart-top = panel.features.len() * 1.15
         for tick in range(first-tick, last-tick + 1) {
           let value = tick * tick-step
           let position = x(value)
           line((position, 0), (position, chart-top), stroke: .45pt + report-palette.light-gray)
           line((position, 0), (position, -.10), stroke: .55pt + black)
-          content((position, -.18), text(size: 8pt, str(calc.round(value, digits: 2))), anchor: "north")
+          content((position, -.18), text(size: 10pt, str(calc.round(value, digits: 2))), anchor: "north")
         }
         for (index, feature) in panel.features.enumerate() {
-          let y = chart-top - (index + .5) * 1.0
+          let y = chart-top - (index + .5) * 1.15
           let low = x(feature.mean - feature.sd)
           let high = x(feature.mean + feature.sd)
-          content((-.18, y), box(width: 78pt, align(right, {
+          content((-.18, y), box(width: 110pt, align(right, {
             set par(justify: false)
-            text(size: 8pt, feature.label)
+            text(size: 11pt, feature.label)
           })), anchor: "east")
-          rect((x(0), y - .20), (x(feature.mean), y + .20), fill: panel.color, stroke: none)
+          rect((x(0), y - .26), (x(feature.mean), y + .26), fill: panel.color, stroke: none)
           line((low, y), (high, y), stroke: .7pt + black)
           for end in (low, high) {
             line((end, y - .09), (end, y + .09), stroke: .7pt + black)
@@ -156,7 +156,7 @@
       ..panels.map(importance-panel),
     )
     v(2pt)
-    align(center, text(size: 12pt, [Mean decrease in AP]))
+    align(center, text(size: 14pt, [Mean decrease in AP]))
 
 }
 
@@ -189,9 +189,9 @@
     }
 
     table(
-      columns: (auto, auto, auto, auto, auto),
+      columns: (1.7fr, 1fr, 1fr, 1fr, 1fr),
       align: (left, center, center, center, center),
-      inset: (x: 3pt, y: 2.5pt),
+      inset: (x: 8pt, y: 5pt),
       stroke: none,
       table.hline(),
       table.header([], ..records.map(row => strong[Case #row.at(col("case_id"))])),
@@ -202,6 +202,67 @@
       }).flatten(),
       table.hline(),
     )
+}
+
+// Figure 7: report confusion matrices, enlarged for slides.
+#let test-confusion-figure() = {
+  let error-test = performance-metrics.filter(row => row.split == "test")
+  cetz.canvas(length: 2.5pt, {
+    import cetz.draw: *
+    let classes = ([P], [N])
+    let cell-width = 27
+    let cell-height = 23
+    let matrix-width = 2 * cell-width
+    let matrix-top = 2 * cell-height
+    let pitch = 73
+    let total-width = (error-models.len() - 1) * pitch + matrix-width
+    let shade(rate) = color.mix((white, (1 - rate) * 100%), (report-palette.blue, rate * 100%))
+
+    content((total-width / 2, matrix-top + 32), text(size: 13pt, [Predicted class]))
+    content((-21, matrix-top / 2), text(size: 13pt, [Actual class]), angle: 90deg)
+    for (index, label) in classes.enumerate() {
+      content((-5, (1.5 - index) * cell-height), text(size: 12pt, label), anchor: "east")
+    }
+    for (index, (model, title)) in error-models.enumerate() {
+      let left = index * pitch
+      let row = error-test.find(row => row.model == model)
+      let counts = (("tp", "fn"), ("fp", "tn"))
+        .map(fields => fields.map(field => int(row.at(field))))
+      content((left + matrix-width / 2, matrix-top + 19), text(size: 14pt, weight: "bold", title))
+      for (column, label) in classes.enumerate() {
+        content((left + (column + .5) * cell-width, matrix-top + 6), text(size: 12pt, label))
+      }
+      for (row-index, actual) in counts.enumerate() {
+        for (column-index, count) in actual.enumerate() {
+          let rate = count / actual.sum()
+          let x = left + column-index * cell-width
+          let y = (1 - row-index) * cell-height
+          let ink = if rate >= .78 { white } else { black }
+          rect((x, y), (x + cell-width, y + cell-height), fill: shade(rate),
+            stroke: .4pt + report-palette.light-gray)
+          content((x + cell-width / 2, y + cell-height / 2), align(center)[
+            #text(size: 16pt, fill: ink, weight: "bold", input-count(count))
+            #linebreak()
+            #text(size: 12pt, fill: ink)[#performance-decimals(100 * rate, 1)%]
+          ])
+        }
+      }
+    }
+
+    let scale-width = 130
+    let scale-left = (total-width - scale-width) / 2
+    let scale-right = scale-left + scale-width
+    let steps = 50
+    let step-width = scale-width / steps
+    for index in range(steps) {
+      rect((scale-left + index * step-width, -10), (scale-left + (index + 1) * step-width, -6),
+        fill: shade((index + .5) / steps), stroke: none)
+    }
+    rect((scale-left, -10), (scale-right, -6), fill: none, stroke: .45pt + report-palette.light-gray)
+    content((scale-left, -12), text(size: 12pt, [0%]), anchor: "north")
+    content((scale-right, -12), text(size: 12pt, [100%]), anchor: "north")
+    content((total-width / 2, -12), text(size: 12pt, [Percentage within actual class]), anchor: "north")
+  })
 }
 
 #show: slides.theme.style.with(
@@ -898,49 +959,49 @@
   ]
 }
 
-#slides.layouts.base(title: [Historical Outflow Baseline])[
-  #grid(columns: (1fr, 1fr), gutter: 18pt, align: horizon,
-    [
-      - Current-quarter net outflow rate as prediction score.
-      - Missing scores replaced by the training median.
-      - Threshold chosen to maximize training F1 and fixed for evaluation.
-    ],
-    slides.widgets.card(title: [Selected outflow threshold])[
-      #text(size: 36pt, weight: "bold", fill: constants.palette.red, pct(baseline-threshold, digits: 2))
-      #parbreak()
-      Benchmark based solely on recent outflow behavior.
-    ],
-  )
-]
-
 #slides.layouts.base(title: [Feature Importance])[
-  #set text(size: 13pt)
-  Validation AP decrease after shuffling each predictor; error bars show standard deviation.
-  #v(6pt)
-  #importance-figure()
-  #v(6pt)
-  - Logistic Regression: monetary flow amounts dominate.
-  - Tree models: normalized redemption and outflow rates dominate.
+  #set text(size: 14pt)
+  #set list(spacing: 5pt)
+  #move(dy: -8pt)[
+    Validation AP decrease after shuffling each predictor; error bars show standard deviation.
+    #v(5pt)
+    #importance-figure()
+    #v(5pt)
+    - Logistic Regression: monetary flow amounts dominate.
+    - Tree models: normalized rates capture withdrawal severity relative to fund size.
+    - Recent withdrawals may signal persistent investor outflow behavior.
+  ]
 ]
 
-#slides.layouts.base(title: [Error and Individual Record Analysis])[
+#slides.layouts.base(title: [Error Analysis])[
   #set text(size: 13pt)
-  #grid(columns: (0.85fr, 1.15fr), gutter: 14pt, align: top,
-    [
-      #text(size: 28pt, weight: "bold", fill: constants.palette.red, pct(validation-shared-misses / validation-positive-count))
-      of validation large-outflow events missed by all models.
-      #v(6pt)
-      - False positives: higher current and prior outflows.
-      - False negatives: weaker historical outflow signals.
-      - No clear missingness pattern.
-    ],
-    [
-      *Illustrative validation events*
-      #v(4pt)
-      #set text(size: 10pt)
-      #record-table()
-      #text(size: 9pt)[#sym.checkmark Detected · #sym.times Missed. Selected examples, not representative samples.]
-    ],
+  #set list(spacing: 3pt)
+  #set par(leading: 0.35em, spacing: 3pt)
+  #move(dy: -8pt)[
+    *Test-set confusion matrices* — P = large outflow; N = non-elevated outflow.
+    #v(2pt)
+    #block(width: 100%, above: 0pt, below: 0pt)[
+      #align(center, scale(x: 83%, y: 83%, reflow: true, test-confusion-figure()))
+    ]
+    #v(2pt)
+    *Validation error patterns*
+    - *#pct(validation-shared-misses / validation-positive-count)* of large-outflow events missed by all models.
+    - False positives: higher current and prior outflows than true negatives.
+    - False negatives: weaker historical outflow signals than true positives.
+  ]
+]
+
+#slides.layouts.base(title: [Individual Record Analysis])[
+  #set text(size: 15pt)
+  *Illustrative validation events*
+  #v(6pt)
+  #record-table()
+  #v(4pt)
+  #text(size: 12pt)[#sym.checkmark Detected · #sym.times Missed. Selected examples, not representative samples.]
+  #v(10pt)
+  #grid(columns: (1fr, 1fr), gutter: 16pt,
+    [*Case A:* Strong preceding withdrawal signals.],
+    [*Case D:* Large outflow following a net inflow.],
   )
 ]
 
