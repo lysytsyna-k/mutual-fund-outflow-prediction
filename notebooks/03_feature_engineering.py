@@ -461,7 +461,7 @@ def export_dataset_splits():
 
     root = Path(__file__).resolve().parents[1]
     dataset = root / "data" / "processed" / "modeling_dataset.parquet"
-    output = root / "reports" / "dataset_splits.csv"
+    output = root / "results" / "data_summary" / "dataset_splits.csv"
     target = "large_outflow_next_quarter"
     records = pd.read_parquet(dataset, columns=["split", "FILING_DATE", target])
     summary = records.groupby("split").agg(
@@ -472,6 +472,7 @@ def export_dataset_splits():
         threshold = (connection.read_parquet(str(dataset)).filter("split = 'Train'")
                      .aggregate("quantile_cont(next_net_outflow_rate, 0.90)").fetchall()[0][0])
     summary.loc["Train", "training_outflow_threshold"] = threshold
+    output.parent.mkdir(parents=True, exist_ok=True)
     summary.to_csv(output, lineterminator="\n")
     return output
 

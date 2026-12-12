@@ -280,7 +280,7 @@
 
 // Kateryna's slides — intentionally left empty.
 #slides.layouts.base(title: [Problem Definition])[
-  #let training-split = csv("dataset_splits.csv", row-type: dictionary).find(row => row.split == "Train")
+  #let training-split = csv("/results/data_summary/dataset_splits.csv", row-type: dictionary).find(row => row.split == "Train")
   #let threshold = pct(float(training-split.training_outflow_threshold), digits: 2)
   #set text(size: 15pt)
   #set list(spacing: 8pt)
@@ -326,8 +326,8 @@
 ]
 
 #slides.layouts.base(title: [Data and Feature Engineering])[
-  #let stats = csv("dataset_summary.csv").slice(1).to-dict()
-  #let splits = csv("dataset_splits.csv", row-type: dictionary)
+  #let stats = csv("/results/data_summary/dataset_summary.csv").slice(1).to-dict()
+  #let splits = csv("/results/data_summary/dataset_splits.csv", row-type: dictionary)
   #let first-year = calc.min(..splits.map(row => int(row.filing_start.slice(0, 4))))
   #let last-year = calc.max(..splits.map(row => int(row.filing_end.slice(0, 4))))
   #let raw = input-count(stats.raw_record_count)
@@ -393,7 +393,7 @@
 ]
 
 #slides.layouts.base(title: [Experimental Design])[
-  #let splits = csv("dataset_splits.csv", row-type: dictionary)
+  #let splits = csv("/results/data_summary/dataset_splits.csv", row-type: dictionary)
   #let split-row(label, period, name) = {
     let split = splits.find(row => row.split == name)
     let count = int(split.observations)

@@ -123,8 +123,8 @@ subsequent quarter.
 
 = Input Data
 
-#let input-stats = csv("dataset_summary.csv").slice(1).to-dict()
-#let input-splits = csv("dataset_splits.csv", row-type: dictionary)
+#let input-stats = csv("/results/data_summary/dataset_summary.csv").slice(1).to-dict()
+#let input-splits = csv("/results/data_summary/dataset_splits.csv", row-type: dictionary)
 #let input-observations = input-splits.map(row => int(row.observations)).sum()
 #let input-outcomes = int(input-stats.at("eligible_outcome_count"))
 #let input-boundary-exclusions = input-outcomes - input-observations
@@ -148,7 +148,7 @@ We join these tables using `ACCESSION_NUMBER`, which identifies an SEC submissio
 We also use SEC Form N-CEN filings @sec_ncen from 2025 to identify traditional mutual funds. The extracted classification dataset contains #input-count(input-stats.at("ncen_record_count")) records covering #input-count(input-stats.at("ncen_series_count")) distinct fund series. We link this information to N-PORT using `SERIES_ID`.
 @tab:sample-records shows examples of N-PORT records before filtering and feature engineering.
 
-#let sample-records = csv("sample_records.csv").slice(1)
+#let sample-records = csv("/results/data_summary/sample_records.csv").slice(1)
 
 #let format-money(value) = {
   let amount = float(value)
@@ -278,7 +278,7 @@ $
   (R_(i,t) - S_(i,t) - I_(i,t)) / A_(i,t-1)
 $
 
-#let training-threshold = csv("dataset_splits.csv", row-type: dictionary).find(
+#let training-threshold = csv("/results/data_summary/dataset_splits.csv", row-type: dictionary).find(
   row => row.split == "Train",
 ).training_outflow_threshold
 

@@ -13,7 +13,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = ROOT / "data" / "raw" / "sec_nport_hf"
 OUTPUT_PATH = ROOT / "proposal" / "sample_records.csv"
-REPORT_OUTPUT_PATH = ROOT / "reports" / "sample_records.csv"
+REPORT_OUTPUT_PATH = ROOT / "results" / "data_summary" / "sample_records.csv"
 
 # The Parquet tables have no ETF flag, so use known mutual-fund series IDs
 # rather than inferring fund type from names alone.
@@ -166,6 +166,7 @@ def export_and_verify(records: pd.DataFrame, output_path: Path = OUTPUT_PATH) ->
     )
     for column in CSV_COLUMNS[2:]:
         output[column] = output[column].map(_csv_value)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     output.to_csv(output_path, index=False, columns=CSV_COLUMNS)
 
     exported = pd.read_csv(output_path, dtype=str, keep_default_na=False)

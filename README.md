@@ -86,11 +86,11 @@ Run all cells to export the candidate filings, then close the notebook server an
 python -m marimo edit notebooks/03_feature_engineering.py
 ```
 
-The report data tables are included. To refresh them after rebuilding the dataset, run:
+The report data tables are included in `results/data_summary/`. To refresh them after rebuilding the dataset, run:
 
 ```bash
-python -m notebooks.02_data_preparation --export-dataset-summary
 python -m notebooks.03_feature_engineering --export-split-summary
+python -m notebooks.02_data_preparation --export-dataset-summary
 python -m src.data.extract_sample_records --report
 ```
 
